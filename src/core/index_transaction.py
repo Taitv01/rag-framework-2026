@@ -190,7 +190,7 @@ class IndexJournal:
                 if db.execute("SELECT COUNT(*) FROM undo").fetchone()[0]:
                     raise IndexRecoveryRequired("Orphaned undo records")
                 self.blocked = False
-                return
+                return False
             if tx != [(self.identity,)]:
                 raise IndexRecoveryRequired("Journal collection topology does not match")
             # Read in reverse order, one batch at a time. Keep ALL undo records
@@ -199,3 +199,4 @@ class IndexJournal:
                 self._undo(json.loads(data))
         self._clear()
         self.blocked = False
+        return True

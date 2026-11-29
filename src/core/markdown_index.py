@@ -175,6 +175,12 @@ class MarkdownFolderIndexer:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(name, manifest_path)
+            if os.name != "nt":
+                directory_fd = os.open(manifest_path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         finally:
             if os.path.exists(name):
                 os.unlink(name)

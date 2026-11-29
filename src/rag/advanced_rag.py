@@ -177,6 +177,9 @@ class AdvancedRAG:
     max_context_entities = 8
     max_context_communities = 2
     _graph = None
+    _journal = None
+    _index_failed = False
+    _corpus_epoch = 0
 
     def __init__(
         self,
@@ -483,7 +486,10 @@ class AdvancedRAG:
             self._corpus_epoch += 1
         except BaseException:
             try:
-                self._journal.recover()
+                if not self._journal.recover():
+                    # A commit error after clearing the journal has an uncertain
+                    # outcome to the caller; do not mix old memory with new data.
+                    raise IndexRecoveryRequired("Commit outcome uncertain; restart required")
                 self._restore_from_vector_store(strict=True)
                 self._documents = documents
                 self._corpus_epoch += 1
