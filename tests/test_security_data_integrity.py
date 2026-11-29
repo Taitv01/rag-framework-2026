@@ -155,3 +155,58 @@ def test_chunked_request_body_limit():
             assert (await client.post("/", content=b"123")).json() == {"size": 3}
 
     asyncio.run(run())
+
+
+
+def test_durable_recovery_replays_interrupted_job(tmp_path):
+    path = tmp_path / "jobs.json"
+    payload = tmp_path / "payload.md"
+    payload.write_text("document")
+    job = {"job_id": "interrupted", "status": "running", "files": ["payload.md"],
+           "created_at": "2026-01-01", "started_at": "2026-01-01", "finished_at": None,
+           "chunks": None, "error": None, "payload_dir": "rag-ingest-example"}
+    path.write_text(json.dumps([job]))
+    started, release = threading.Event(), threading.Event()
+
+    def recover(record):
+        assert record["payload_dir"] == "rag-ingest-example"
+
+        def work():
+            started.set()
+            assert release.wait(5)
+            assert payload.read_text() == "document"
+            return 2
+
+        return work, payload.unlink
+
+    jobs = IngestJobs(state_path=str(path), recover=recover)
+    try:
+        assert started.wait(5)
+        assert jobs.recovery_blocked
+        release.set()
+    finally:
+        release.set()
+        jobs.shutdown()
+    assert jobs.get("interrupted")["status"] == "succeeded"
+    assert not jobs.recovery_blocked and not payload.exists()
+    restored = IngestJobs(state_path=str(path), recover=lambda _: (lambda: pytest.fail("replayed completed work"), None))
+    try:
+        assert restored.get("interrupted")["status"] == "succeeded"
+    finally:
+        restored.shutdown()
+
+
+def test_missing_recovery_payload_blocks_readiness(tmp_path):
+    path = tmp_path / "jobs.json"
+    path.write_text(json.dumps([{"job_id": "broken", "status": "running",
+                                "payload_dir": "rag-ingest-missing", "files": ["a.md"]}]))
+
+    def missing(_):
+        raise FileNotFoundError
+
+    jobs = IngestJobs(state_path=str(path), recover=missing)
+    try:
+        assert jobs.recovery_blocked
+        assert jobs.get("broken")["status"] == "failed"
+    finally:
+        jobs.shutdown()

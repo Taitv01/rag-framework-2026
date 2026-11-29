@@ -542,6 +542,10 @@ def create_app(
                 return JSONResponse(status_code=403, content={"detail": "Insufficient permissions"})
             identity = digest.hex()
 
+        if app.state.ingest_jobs.recovery_blocked and not (
+            request.method == "GET" and (path == "/ingest" or path.startswith("/ingest/"))
+        ):
+            return JSONResponse(status_code=503, content={"detail": "Ingestion recovery required"})
         if not rate_limiter.is_allowed(identity):
             reset_in = rate_limiter.get_reset_time(identity)
             headers = {}
@@ -563,8 +567,10 @@ def create_app(
     # Reject unsupported values instead of silently running the wrong pipeline.
     if rag_type not in {"advanced", "naive"}:
         raise ValueError("Unsupported API RAG pipeline")
-    if production and vector_store_provider != "qdrant":
-        raise ValueError("Production API requires Qdrant")
+    if production and (vector_store_provider != "qdrant" or rag_type != "advanced"):
+        raise ValueError("Production API requires Advanced RAG and Qdrant")
+    if production and vector_store_url and not vector_store_api_key:
+        raise ValueError("Production remote Qdrant requires an API key")
     # Initialize RAG
     if rag_type == "advanced":
         rag = AdvancedRAG(
@@ -577,6 +583,7 @@ def create_app(
             persist_directory=persist_directory,
             vector_store_url=vector_store_url,
             vector_store_api_key=vector_store_api_key,
+            strict_restore=production,
             **kwargs
         )
     else:
@@ -605,9 +612,33 @@ def create_app(
         temperature=ox_temperature,
     )
     app.state.ox_configured = bool(ox_api_key)
+    spool_root = None
+    if job_state_path and rag_type == "advanced":
+        spool_root = Path(job_state_path).resolve().parent / "ingest-spool"
+        spool_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def recover_upload(job):
+        name = job["payload_dir"]
+        if not spool_root or not name.startswith("rag-ingest-") or Path(name).name != name:
+            raise ValueError("Invalid recovery directory")
+        directory = spool_root / name
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("Recovery directory unavailable")
+        paths = {}
+        for filename in job["files"]:
+            if _safe_upload_name(filename) != filename:
+                raise ValueError("Invalid recovery filename")
+            path = directory / filename
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Recovery file unavailable")
+            paths[filename] = path
+        return (lambda: app.state.rag.add_files(paths),
+                lambda: shutil.rmtree(directory, ignore_errors=True))
+
     app.state.ingest_jobs = IngestJobs(
         max_jobs=config.get_int("INGEST_JOBS_KEPT", default=100),
         max_pending=job_limit, state_path=job_state_path, expose_errors=not production,
+        recover=recover_upload if spool_root else None,
     )
 
     # ========================================================================
@@ -635,6 +666,10 @@ def create_app(
             "vector_store_provider": vector_provider,
         }
 
+        if app.state.ingest_jobs.recovery_blocked:
+            return JSONResponse(status_code=503, content={
+                "status": "not_ready", "checks": {"ingestion_recovery": "required"},
+            })
         if vector_provider == "qdrant":
             try:
                 # Same client the RAG uses: server, embedded on-disk or in-memory.
@@ -1179,7 +1214,7 @@ def create_app(
                 detail=f"Unsupported file type: {', '.join(unsupported)}",
             )
 
-        upload_dir = Path(tempfile.mkdtemp(prefix="rag-ingest-"))
+        upload_dir = Path(tempfile.mkdtemp(prefix="rag-ingest-", dir=spool_root))
         try:
             paths = {}
             total = 0
@@ -1189,7 +1224,11 @@ def create_app(
                 if not content:
                     raise HTTPException(status_code=400, detail="Empty ingestion file")
                 path = upload_dir / name
-                path.write_bytes(content)
+                with path.open("wb") as handle:
+                    handle.write(content)
+                    if spool_root:
+                        handle.flush()
+                        os.fsync(handle.fileno())
                 paths[name] = path
         except BaseException:
             shutil.rmtree(upload_dir, ignore_errors=True)
@@ -1213,6 +1252,7 @@ def create_app(
         try:
             job, future = jobs.submit(
                 work, names, cleanup=lambda: shutil.rmtree(upload_dir, ignore_errors=True),
+                payload_dir=upload_dir.name if spool_root else None,
             )
         except QueueFull:
             shutil.rmtree(upload_dir, ignore_errors=True)
@@ -1224,8 +1264,8 @@ def create_app(
             response.headers["Location"] = f"/ingest/{job['job_id']}"
             return job
 
-        await asyncio.wrap_future(future)
-        job = jobs.get(job["job_id"])
+        # A disconnected wait=true client must not cancel accepted queued work.
+        job = await asyncio.shield(asyncio.wrap_future(future))
         if job["status"] == "failed":
             raise HTTPException(status_code=500, detail=job["error"])
         response.status_code = 200

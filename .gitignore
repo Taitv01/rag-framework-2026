@@ -121,3 +121,5 @@ Nâng cấp RAG _ Claude_*.txt
 
 # Durable local ingestion state (contains document names)
 data/ingest-jobs.json
+
+data/ingest-spool/

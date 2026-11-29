@@ -7,8 +7,8 @@ included), embedded and indexed afterwards. Jobs run one at a time on a single
 worker thread, so index writes never overlap; queries keep running meanwhile
 (the RAG pipeline's index lock lets searches and a write take turns).
 
-Optional durable job records survive restart; interrupted work is marked failed.
-The queue is bounded; callers must resubmit interrupted uploads.
+Durable job records and optional recovery callbacks support replay after restart.
+The queue is bounded and runs in one process; callbacks themselves are never serialized.
 """
 
 import logging
@@ -40,7 +40,8 @@ class IngestJobs:
     """Queue of indexing jobs run one by one in a background thread."""
 
     def __init__(self, max_jobs: int = 100, max_pending: int = 16,
-                 state_path: Optional[str] = None, expose_errors: bool = True):
+                 state_path: Optional[str] = None, expose_errors: bool = True,
+                 recover: Optional[Callable] = None):
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
         self._jobs: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self._lock = threading.Lock()
@@ -48,14 +49,47 @@ class IngestJobs:
         self.max_pending = max(1, max_pending)
         self.state_path = Path(state_path) if state_path else None
         self.expose_errors = expose_errors
+        replay = []
         if self.state_path and self.state_path.exists():
             for job in json.loads(self.state_path.read_text(encoding="utf-8")):
-                if job["status"] not in FINISHED:
-                    job.update(status="failed", error="Interrupted by restart; resubmit upload",
-                               finished_at=_now())
+                if job["status"] not in FINISHED or (
+                    job.get("recovering") and job["status"] == "failed"
+                ):
+                    if recover and job.get("payload_dir"):
+                        try:
+                            work, cleanup = recover(job)
+                            job.update(status="queued", recovering=True, error=None,
+                                       started_at=None, finished_at=None)
+                            replay.append((job["job_id"], work, cleanup))
+                        except Exception:
+                            logger.exception("Cannot recover ingestion job")
+                            job.update(status="failed", recovering=True,
+                                       error="Recovery payload unavailable", finished_at=_now())
+                    else:
+                        job.update(status="failed", error="Interrupted by restart; resubmit upload",
+                                   finished_at=_now(), recovering=bool(recover))
+                elif job.get("payload_dir") and recover:
+                    # A crash after completion was recorded but before cleanup
+                    # must never execute the completed job a second time.
+                    try:
+                        _, cleanup = recover(job)
+                        if cleanup:
+                            cleanup()
+                    except Exception:
+                        logger.debug("Completed job payload already absent or inaccessible")
+                    if not job.get("finished_at"):
+                        job["finished_at"] = _now()
                 self._jobs[job["job_id"]] = job
-            self._forget_old_jobs()
-            self._persist()
+        self._forget_old_jobs()
+        self._persist()
+        for job_id, work, cleanup in replay:
+            self._executor.submit(self._run, job_id, work, cleanup)
+
+    @property
+    def recovery_blocked(self) -> bool:
+        with self._lock:
+            return any(j.get("recovering") and j["status"] != "succeeded"
+                       for j in self._jobs.values())
 
     def _persist(self):
         """Atomic replacement on the same filesystem; caller holds the lock."""
@@ -78,6 +112,7 @@ class IngestJobs:
         work: Callable[[], int],
         files: List[str],
         cleanup: Optional[Callable[[], None]] = None,
+        payload_dir: Optional[str] = None,
     ) -> Tuple[Dict[str, Any], Future]:
         """
         Queue ``work`` (returns the number of chunks indexed).
@@ -96,9 +131,12 @@ class IngestJobs:
             "created_at": _now(),
             "started_at": None,
             "finished_at": None,
+            "payload_dir": payload_dir,
+            "recovering": False,
         }
         with self._lock:
-            pending = sum(j["status"] not in FINISHED for j in self._jobs.values())
+            pending = sum(j["status"] not in FINISHED or not j.get("finished_at")
+                          for j in self._jobs.values())
             if pending >= self.max_pending:
                 raise QueueFull("Ingestion queue full")
             self._jobs[job_id] = job
@@ -114,21 +152,27 @@ class IngestJobs:
         return snapshot, future
 
     def _run(self, job_id: str, work: Callable[[], int], cleanup: Optional[Callable[[], None]]) -> None:
+        # Persist the running state before work; on state-storage failure keep
+        # the payload intact so startup can recover the last durable record.
+        self._update(job_id, status="running", started_at=_now())
         try:
-            self._update(job_id, status="running", started_at=_now())
             chunks = work()
             self._update(job_id, status="succeeded", chunks=chunks)
         except Exception as e:
             logger.exception(f"Ingest job {job_id} failed")
             detail = f"{type(e).__name__}: {e}" if self.expose_errors else "Ingestion failed"
             self._update(job_id, status="failed", error=detail)
-        finally:
-            if cleanup:
-                try:
-                    cleanup()
-                except Exception as e:
-                    logger.warning(f"Ingest job {job_id} cleanup failed: {e}")
-            self._update(job_id, finished_at=_now())
+            # Failed recovery must retain the payload for an operator retry.
+            if (self.get(job_id) or {}).get("recovering"):
+                self._update(job_id, finished_at=_now())
+                return self.get(job_id)
+        if cleanup:
+            try:
+                cleanup()
+            except Exception as e:
+                logger.warning(f"Ingest job {job_id} cleanup failed: {e}")
+        self._update(job_id, finished_at=_now())
+        return self.get(job_id)
 
     def _update(self, job_id: str, **fields: Any) -> None:
         with self._lock:
@@ -139,7 +183,9 @@ class IngestJobs:
     def _forget_old_jobs(self) -> None:
         """Drop the oldest finished records beyond max_jobs (caller holds the lock)."""
         excess = len(self._jobs) - self.max_jobs
-        for job_id in [jid for jid, job in self._jobs.items() if job["status"] in FINISHED][:max(0, excess)]:
+        for job_id in [jid for jid, job in self._jobs.items()
+                       if job["status"] in FINISHED and job.get("finished_at")
+                       and not (job.get("recovering") and job["status"] == "failed")][:max(0, excess)]:
             del self._jobs[job_id]
 
     def get(self, job_id: str) -> Optional[Dict[str, Any]]:
