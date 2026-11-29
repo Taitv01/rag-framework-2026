@@ -9,3 +9,6 @@ Outstanding acceptance blockers: distributed rate limits, full credential rotati
 The follow-up commit bounds actual ASGI body bytes (including chunked requests), migrates standalone AuthManager plaintext storage to SHA-256 fingerprints atomically, and adds negative-path FAISS trust tests. Existing test fixtures explicitly trust temporary indexes they create. Existing plaintext credentials should still be rotated; old copies/backups may contain them.
 
 Replay is whole-job retry, not intra-document checkpointing or exactly-once semantics. Keep only one API instance per state file and vector collection; do not manually clear recovery records without restoring/verifying the corpus. Normal failed jobs still require resubmission. The default Advanced prompt now explicitly treats retrieved text as untrusted; this is defense in depth, not proof of injection resistance.
+
+## Transactional Index Engine
+Production enables a SQLite undo journal by default beside the job state file. See [transactional-index.md](transactional-index.md). The journal protects Qdrant point mutations and the Markdown manifest, not external Neo4j or independent processes.

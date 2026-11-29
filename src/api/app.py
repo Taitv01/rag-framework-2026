@@ -450,6 +450,9 @@ def create_app(
     job_state_path = kwargs.pop("job_state_path", config.get("INGEST_JOB_STATE_PATH") or None)
     if production and not job_state_path:
         raise ValueError("Production requires INGEST_JOB_STATE_PATH")
+    journal_path = kwargs.pop("transaction_journal_path", config.get("INDEX_JOURNAL_PATH") or None)
+    if production and not journal_path:
+        journal_path = str(Path(job_state_path).resolve().parent / "index-journal.sqlite3")
 
     max_multimodal_files = max(1, int(kwargs.pop(
         "max_multimodal_files",
@@ -542,6 +545,8 @@ def create_app(
                 return JSONResponse(status_code=403, content={"detail": "Insufficient permissions"})
             identity = digest.hex()
 
+        if getattr(app.state.rag, "index_recovery_required", False) is True:
+            return JSONResponse(status_code=503, content={"detail": "Index recovery required"})
         if app.state.ingest_jobs.recovery_blocked and not (
             request.method == "GET" and (path == "/ingest" or path.startswith("/ingest/"))
         ):
@@ -584,6 +589,7 @@ def create_app(
             vector_store_url=vector_store_url,
             vector_store_api_key=vector_store_api_key,
             strict_restore=production,
+            transaction_journal_path=journal_path,
             **kwargs
         )
     else:
@@ -666,6 +672,10 @@ def create_app(
             "vector_store_provider": vector_provider,
         }
 
+        if getattr(app.state.rag, "index_recovery_required", False) is True:
+            return JSONResponse(status_code=503, content={
+                "status": "not_ready", "checks": {"index_recovery": "required"},
+            })
         if app.state.ingest_jobs.recovery_blocked:
             return JSONResponse(status_code=503, content={
                 "status": "not_ready", "checks": {"ingestion_recovery": "required"},

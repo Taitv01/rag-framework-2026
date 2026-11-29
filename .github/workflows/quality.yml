@@ -49,6 +49,13 @@ jobs:
         run: >-
           python scripts/eval.py retrieval --configs hybrid --device cpu
           --vector-store qdrant --out retrieval-ci.json
+      - name: Transactional benchmark (same runner and model cache)
+        run: >-
+          python scripts/eval.py retrieval --configs hybrid --device cpu
+          --vector-store qdrant --transaction-journal "${{ runner.temp }}/rag-benchmark.sqlite3"
+          --out retrieval-transaction.json
+      - name: Compare transaction latency and quality
+        run: python scripts/eval.py compare retrieval-ci.json retrieval-transaction.json --gate
       - name: Compare with the baseline
         run: >-
           python scripts/eval.py compare evals/fairy_tales/baselines/retrieval_ci.json
@@ -57,4 +64,6 @@ jobs:
         if: always()
         with:
           name: retrieval-report
-          path: retrieval-ci.json
+          path: |
+            retrieval-ci.json
+            retrieval-transaction.json

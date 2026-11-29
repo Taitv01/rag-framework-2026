@@ -131,6 +131,7 @@ class VectorStoreManager:
         self.embeddings = embeddings
         self._store = None
         self._client_owner: Optional["VectorStoreManager"] = None
+        self._journal = None
 
     def sibling(self, collection_name: str) -> "VectorStoreManager":
         """
@@ -296,8 +297,10 @@ class VectorStoreManager:
         if self.config.provider == "faiss":
             return self._add_to_faiss(documents, ids)
         if self.config.provider == "qdrant":
-            point_ids = [qdrant_point_id(i) for i in ids] if ids else None
-            self.store.add_documents(documents, ids=point_ids)
+            point_ids = [qdrant_point_id(i) for i in ids] if ids else [str(uuid.uuid4()) for _ in documents]
+            if self._journal is not None:
+                self._journal.before_points(self, ids=point_ids)
+            self.store.add_documents(documents, ids=point_ids, wait=True)
             return ids or point_ids
         return self.store.add_documents(documents, ids=ids)
 
@@ -419,9 +422,15 @@ class VectorStoreManager:
                 selector = models.FilterSelector(filter=self._native_filter(filter))
             else:
                 return
+            if self._journal is not None:
+                if ids:
+                    self._journal.before_points(self, ids=selector.points)
+                else:
+                    self._journal.before_points(self, selector=selector.filter)
             self.store.client.delete(
                 collection_name=self.config.collection_name,
                 points_selector=selector,
+                wait=True,
             )
             return
 

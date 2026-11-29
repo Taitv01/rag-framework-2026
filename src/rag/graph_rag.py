@@ -311,6 +311,8 @@ class GraphRAG(AdvancedRAG):
             neo4j_user: Neo4j username
             neo4j_password: Neo4j password (or from NEO4J_PASSWORD env var)
         """
+        if neo4j_uri and kwargs.get("transaction_journal_path"):
+            raise ValueError("Transactional indexing does not support external Neo4j mirrors")
         self._neo4j_backend = None
         if neo4j_uri:
             from src.core.graph_store import Neo4jBackend

@@ -58,6 +58,8 @@ def parse_args(argv=None) -> argparse.Namespace:
         sub.add_argument("--device", default=None, help="Embedding device: cpu or cuda")
         sub.add_argument("--vector-store", choices=["faiss", "qdrant"], default="faiss",
                          help="qdrant runs in memory, no server needed")
+        sub.add_argument("--transaction-journal", type=Path, default=None,
+                         help="Enable Qdrant undo journal at a fresh local path (benchmark only)")
         sub.add_argument("--parent-context", action=argparse.BooleanOptionalAction, default=True,
                          help="Search child chunks, return their parent chunks (pipeline default)")
         sub.add_argument("--parent-fanout", type=int, default=3,
@@ -187,6 +189,7 @@ def build_rag(args, use_hybrid: bool, use_reranking: bool, llm_provider="openai"
         use_document_cards=getattr(args, "document_cards", False),
         max_context_cards=getattr(args, "max_context_cards", 3),
         use_graph=getattr(args, "graph", False),
+        transaction_journal_path=str(args.transaction_journal) if args.transaction_journal else None,
     )
     if before_index:
         before_index(rag)
@@ -224,6 +227,7 @@ def pipeline_settings(args, rag, index_seconds: float) -> dict:
         "graph_relationships": rag._graph.num_relationships if rag.use_graph else None,
         "graph_communities": rag.num_communities if rag.use_graph else None,
         "index_seconds": round(index_seconds, 2),
+        "transaction_journal": bool(args.transaction_journal),
     }
 
 

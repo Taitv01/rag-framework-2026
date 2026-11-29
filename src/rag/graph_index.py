@@ -476,6 +476,7 @@ class GraphIndex:
         self.reports: Dict[str, Document] = {}
         self.communities: List["GraphCommunity"] = []
         self.view = GraphView([])
+        self.strict_updates = False
 
     @property
     def num_entities(self) -> int:
@@ -487,7 +488,7 @@ class GraphIndex:
 
     # -- start-up -----------------------------------------------------------
 
-    def restore(self) -> None:
+    def restore(self, strict: bool = False) -> None:
         """Rebuild the graph from stored profiles and reports (no LLM call)."""
         try:
             self.documents = DocumentGraph.from_profiles(self.entity_store.get_all_documents())
@@ -497,6 +498,8 @@ class GraphIndex:
                 if (report.metadata or {}).get("chunk_id")
             }
         except Exception as e:
+            if strict:
+                raise RuntimeError("Could not restore knowledge graph") from e
             logger.warning(f"Could not load the knowledge graph: {e}")
             return
         self.view = GraphView(self.documents.values())
@@ -527,7 +530,11 @@ class GraphIndex:
             if dropped is None or not dropped(graph.metadata)
         }
         view = GraphView({**staying, **graphs}.values())
-        reports = self._reports_for(view.communities(self.min_community_size), view, ask)
+        communities = view.communities(self.min_community_size)
+        reports = self._reports_for(communities, view, ask)
+        if self.strict_updates and (set(graphs) != set(group_by_document(all_docs))
+                                    or set(reports) != {c.id for c in communities}):
+            raise RuntimeError("Graph extraction or community report incomplete")
         return GraphUpdate(graphs, reports)
 
     def extract(
@@ -656,6 +663,8 @@ class GraphIndex:
             for community in self.communities
             if community.id in written or community.id in known
         }
+        if self.strict_updates and set(reports) != {c.id for c in self.communities}:
+            raise RuntimeError("Graph community report incomplete")
         stale = [report_id for report_id in self.reports if report_id not in reports]
         new = [report for report_id, report in reports.items() if report_id not in self.reports]
         if stale:

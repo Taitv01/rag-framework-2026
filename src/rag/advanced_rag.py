@@ -38,6 +38,7 @@ import json
 import logging
 import re
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any, Union, Generator
 from pathlib import Path
@@ -51,6 +52,7 @@ from src.core.vector_store import VectorStoreManager, metadata_matches
 from src.core.retriever import RetrieverManager, has_diacritics
 from src.core.llm import LLMManager
 from src.core.markdown_index import MarkdownFolderIndexer
+from src.core.index_transaction import IndexJournal, IndexRecoveryRequired
 from src.monitoring.tracing import record_steps, step
 from src.utils.rwlock import ReadWriteLock
 from src.rag.multimodal import build_multimodal_prompt
@@ -223,6 +225,7 @@ class AdvancedRAG:
         max_context_entities: int = 8,
         max_context_communities: int = 2,
         strict_restore: bool = False,
+        transaction_journal_path: Optional[str] = None,
     ):
         """
         Initialize Advanced RAG.
@@ -430,10 +433,71 @@ class AdvancedRAG:
         # the index update itself.
         self._ingest_lock = threading.RLock()
 
+        self._journal = None
+        self._index_failed = False
+        self._corpus_epoch = 0
+        if transaction_journal_path:
+            stores = [self.vector_store]
+            if self._card_store is not None:
+                stores.append(self._card_store)
+            if self._graph is not None:
+                stores.extend([self._graph.entity_store, self._graph.report_store])
+                self._graph.strict_updates = True
+            self._journal = IndexJournal(transaction_journal_path, stores)
+
         # Persistent stores keep their chunks across restarts: reload them so
         # BM25, counts and parent lookups work without re-indexing.
-        if persist_directory or vector_store_provider in ("qdrant", "chroma"):
-            self._restore_from_vector_store(strict=strict_restore)
+        try:
+            if persist_directory or vector_store_provider in ("qdrant", "chroma"):
+                self._restore_from_vector_store(strict=strict_restore or self._journal is not None)
+        except BaseException:
+            if self._journal is not None:
+                self._journal.close()
+            raise
+
+    @property
+    def index_recovery_required(self) -> bool:
+        return self._index_failed or bool(self._journal and self._journal.blocked)
+
+    def _assert_index_available(self):
+        if self.index_recovery_required:
+            raise IndexRecoveryRequired("Index rollback required; restart after repairing storage")
+
+    def close_transaction_journal(self):
+        """Release the single-owner lease after all reads/writes have stopped."""
+        if self._journal is not None:
+            self._journal.close()
+
+    @contextmanager
+    def _index_transaction(self):
+        """Called inside the exclusive index lock; journal all store mutations."""
+        self._assert_index_available()
+        if self._journal is None:
+            yield
+            return
+        documents = list(self._documents)
+        self._journal.begin()
+        try:
+            yield
+            self._journal.commit()
+            self._corpus_epoch += 1
+        except BaseException:
+            try:
+                self._journal.recover()
+                self._restore_from_vector_store(strict=True)
+                self._documents = documents
+                self._corpus_epoch += 1
+            except BaseException:
+                self._index_failed = True
+                logger.exception("Index rollback failed; refusing further reads and writes")
+                raise IndexRecoveryRequired("Index rollback failed") from None
+            raise
+
+    def _validate_derivatives(self, docs, cards):
+        if self._journal is not None and self._card_store is not None:
+            expected = {card_id(key) for key in group_by_document(docs)}
+            if {card.metadata["chunk_id"] for card in cards} != expected:
+                raise RuntimeError("Document card generation incomplete")
 
     def _restore_from_vector_store(self, strict: bool = False) -> None:
         """Load the chunks a persistent vector store already holds."""
@@ -444,9 +508,7 @@ class AdvancedRAG:
                 raise RuntimeError("Could not restore vector index") from e
             logger.warning(f"Could not load existing chunks from the vector store: {e}")
             return
-        if not chunks:
-            return
-
+        # Empty corpora must clear prior in-memory state as well.
         # One placeholder per source document, so counts and source-root drops work.
         documents = {}
         for chunk in chunks:
@@ -474,7 +536,7 @@ class AdvancedRAG:
                     raise RuntimeError("Could not restore document cards") from e
                 logger.warning(f"Could not load document cards: {e}")
         if self._graph is not None:
-            self._graph.restore()
+            self._graph.restore(strict=strict)
             self._graph_changed()
         self._refresh_retriever()
         logger.info(
@@ -572,9 +634,11 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         (cards and graph of unchanged text are kept).
         """
         with self._ingest_lock:
+            self._assert_index_available()
             cards = self._write_cards(docs)
+            self._validate_derivatives(docs, cards)
             graph = self._graph.prepare(docs) if self._graph is not None else None
-            with self._index_lock.write():
+            with self._index_lock.write(), self._index_transaction():
                 return self._index_loaded_documents(
                     docs, cards, graph, drops=[(f, True) for f in replaced or []],
                 )
@@ -638,6 +702,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         ``force`` rebuilds the whole folder.
         """
         with self._ingest_lock:
+            self._assert_index_available()
             directory = Path(directory).resolve()
             root = str(directory)
             indexer = MarkdownFolderIndexer()
@@ -681,15 +746,18 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             # Loading and LLM calls stay outside the write lock: queries keep running
             # meanwhile. force writes cards and graph again even for unchanged text.
             cards = self._write_cards(docs, reuse=not force)
+            self._validate_derivatives(docs, cards)
             graph = None
             if self._graph is not None:
                 graph = self._graph.prepare(
                     docs, reuse=not force,
                     dropped=lambda metadata: any(metadata_matches(metadata, filter) for filter in leaving),
                 )
-            with self._index_lock.write():
+            with self._index_lock.write(), self._index_transaction():
                 chunks_indexed = self._index_loaded_documents(docs, cards, graph, drops=drops)
-            indexer.save_manifest(Path(result.manifest_path), current_manifest)
+                if self._journal is not None:
+                    self._journal.before_manifest(result.manifest_path)
+                indexer.save_manifest(Path(result.manifest_path), current_manifest)
 
             result.documents_loaded = len(docs)
             result.chunks_indexed = chunks_indexed
@@ -790,11 +858,12 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         if not filter:
             raise ValueError("delete_documents needs a metadata filter")
         with self._ingest_lock:
+            self._assert_index_available()
             # Reports of the communities that remain are written before the lock.
             graph = None
             if self._graph is not None:
                 graph = self._graph.prepare([], dropped=lambda metadata: metadata_matches(metadata, filter))
-            with self._index_lock.write():
+            with self._index_lock.write(), self._index_transaction():
                 removed = self._drop_matching(filter)
                 self._apply_graph(graph)
                 self._refresh_retriever()
@@ -811,6 +880,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             (retrieval chunks) and ``has_card``
         """
         with self._index_lock.read():
+            self._assert_index_available()
             documents: Dict[str, Dict[str, Any]] = {}
             for chunk in self._chunks:
                 metadata = chunk.metadata or {}
@@ -951,7 +1021,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             self._add_chunks_to_vector_store(changed)
             self.vector_store.persist()
         except Exception:
-            if fresh_ids:
+            if fresh_ids and self._journal is None:
                 try:
                     self.vector_store.delete(ids=fresh_ids)
                     self.vector_store.persist()
@@ -1116,14 +1186,20 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         filter: Optional[Dict[str, Any]] = None,
     ) -> PreparedQuery:
         """Everything before generation; sets ``answer`` when no LLM call is needed."""
+        with self._index_lock.read():
+            self._assert_index_available()
+            epoch = self._corpus_epoch
         k = k or self.retrieval_k
         # Same question, other filter or k: another answer.
         scope = json.dumps(
-            {"k": k, "filter": filter or None, "use_reranking": use_reranking},
+            {"k": k, "filter": filter or None, "use_reranking": use_reranking,
+             "epoch": epoch, "transform_query": transform_query, "grade_documents": grade_documents},
             sort_keys=True, ensure_ascii=False, default=str,
         )
 
-        cached = self._cache_get(question, scope)
+        with self._index_lock.read():
+            self._assert_index_available()
+            cached = self._cache_get(question, scope) if epoch == self._corpus_epoch else None
         if cached is not None:
             return PreparedQuery(question, question, answer=cached, cache_hit=True, cache_scope=scope)
 
@@ -1283,6 +1359,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         """
         with step("retrieve", as_type="retriever", input={"query": query, "k": k, "filter": filter}) as s:
             with self._index_lock.read():
+                self._assert_index_available()
                 docs = self._retrieve_unlocked(query, k, use_reranking, filter)
             s.update(output=_trace_sources(docs))
         return docs
@@ -1646,6 +1723,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
 
         with step("retrieve", as_type="retriever", input={"query": query, "k": k, "filter": filter}) as s:
             with self._index_lock.read():
+                self._assert_index_available()
                 if self._retriever is None:
                     docs = self.vector_store.similarity_search(query, k=k, filter=filter)
                 else:
