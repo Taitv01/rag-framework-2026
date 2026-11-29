@@ -1064,7 +1064,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             str(metadata.get(name, ""))
             for name in ("source", "source_sha256", "page", "start_index")
         )
-        return hashlib.sha1(f"{key}|{parent.page_content}".encode("utf-8")).hexdigest()[:20]
+        return hashlib.sha1(f"{key}|{parent.page_content}".encode("utf-8"), usedforsecurity=False).hexdigest()[:20]
 
     @staticmethod
     def _expand_to_parents(docs: List[Document]) -> List[Document]:

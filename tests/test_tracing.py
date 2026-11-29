@@ -97,6 +97,8 @@ def traced_api(rag, tracer):
     app.state.rag = rag
     app.state.rag_type = "advanced"
     app.state.tracer = tracer
+    # create_app clears any previous process-wide tracer when disabled.
+    set_langfuse_client(tracer.client)
     return TestClient(app)
 
 

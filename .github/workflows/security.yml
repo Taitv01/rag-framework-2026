@@ -24,12 +24,24 @@ jobs:
           persist-credentials: false
       - name: Gitleaks full available history (redacted)
         run: |
-          docker run --rm -v "$PWD:/repo:ro" \
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          status=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/gitleaks:/reports" \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
-            ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact=100 --no-banner --log-opts="--all" /repo
+            ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact=100 --no-banner --log-opts="--all" \
+            --report-format json --report-path /reports/history.json /repo || status=$?
+          python scripts/security_scan_summary.py gitleaks "$RUNNER_TEMP/gitleaks/history.json"
+          exit "$status"
       - name: Gitleaks current files (redacted)
         if: always()
-        run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 --no-banner /repo
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          status=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/gitleaks:/reports" \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 --no-banner \
+            --report-format json --report-path /reports/tree.json /repo || status=$?
+          python scripts/security_scan_summary.py gitleaks "$RUNNER_TEMP/gitleaks/tree.json"
+          exit "$status"
 
   static-analysis:
     runs-on: ubuntu-latest
@@ -43,7 +55,11 @@ jobs:
           python-version: "3.12"
       - run: pip install "bandit==1.8.6"
       - name: Bandit medium/high severity and medium/high confidence
-        run: bandit -r src scripts -ll -ii -f json -o bandit.json
+        run: |
+          status=0
+          bandit -r src scripts -ll -ii -f json -o bandit.json || status=$?
+          python scripts/security_scan_summary.py bandit bandit.json
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

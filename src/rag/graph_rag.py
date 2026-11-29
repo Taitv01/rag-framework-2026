@@ -366,7 +366,7 @@ class GraphRAG(AdvancedRAG):
         metadatas = [dict(metadata or {}) for metadata in (metadatas or [{}] * len(texts))]
         for text, metadata in zip(texts, metadatas):
             if not document_key(metadata):
-                metadata["document_id"] = "text/" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+                metadata["document_id"] = "text/" + hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
         return super().add_texts(texts, metadatas)
 
     def get_communities(self) -> List[Community]:

@@ -219,7 +219,7 @@ class Cache:
         key_parts.extend(f"{k}={v}" for k, v in sorted(kwargs.items()))
         key_string = "|".join(key_parts)
 
-        return hashlib.md5(key_string.encode()).hexdigest()
+        return hashlib.sha256(key_string.encode()).hexdigest()
 
 
 class QueryCache:
@@ -480,7 +480,7 @@ class SemanticCache:
             answer: The answer to cache
             scope: Lookups must pass the same scope to reuse this answer
         """
-        key = hashlib.md5(f"{scope}\n{query_text}".encode()).hexdigest()
+        key = hashlib.sha256(f"{scope}\n{query_text}".encode()).hexdigest()
         # Evict if at capacity
         while key not in self._cache and len(self._cache) >= self.max_size:
             self._evict_lru()

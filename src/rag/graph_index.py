@@ -169,7 +169,7 @@ def parse_extraction(text: str) -> Optional[Dict[str, List[Dict[str, Any]]]]:
 
 
 def profile_id(document: str, key: str) -> str:
-    return hashlib.sha1(f"graph-entity|{document}|{key}".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"graph-entity|{document}|{key}".encode("utf-8"), usedforsecurity=False).hexdigest()[:20]
 
 
 @dataclass
@@ -343,7 +343,7 @@ class GraphView:
             documents = sorted({doc for key in members for doc in self.entities[key]["descriptions"]})
             prompt = self.report_prompt(ordered, documents)
             communities.append(GraphCommunity(
-                id=hashlib.sha1(f"graph-community|{prompt}".encode("utf-8")).hexdigest()[:20],
+                id=hashlib.sha1(f"graph-community|{prompt}".encode("utf-8"), usedforsecurity=False).hexdigest()[:20],
                 entities=ordered,
                 documents=documents,
                 prompt=prompt,

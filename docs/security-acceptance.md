@@ -9,3 +9,5 @@
 - CI uses ephemeral random credentials and does not receive repository provider secrets. GitHub alert API access and provider revocation require independent verification. Security scans do not prove absence of vulnerabilities.
 - Host bind directories data/ and logs/ need ownership/write access for UID 10001. Keep backups; do not chmod world-writable. Never run the smoke script against a real deployment (it tears down CI volumes).
 - Remaining: real-model adversarial tests, parser isolation, credential issuer verification, dependency lockfile/image digests, Redis authentication/rate limiting, backup/restore and branch protection.
+
+Legacy SHA-1 identifiers for parent chunks/cards/graph are explicitly non-security hashes to preserve existing collection IDs. Cache keys now use SHA-256. The scanner summary prints only rule identifiers and locations, not matched values. CI-only smoke refuses to run outside GitHub-hosted runners.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Ephemeral CI keys, not committed or printed. No live provider credentials.
 set -euo pipefail
+# Destructive teardown is safe only on an ephemeral GitHub-hosted CI runner.
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || { echo 'CI-only smoke test'; exit 2; }
 export API_KEYS="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export API_READ_KEYS="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export QDRANT_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -50,7 +52,7 @@ check("/documents", 403, "POST", reader, {"texts": ["forbidden"]})
 check("/documents", 200, "POST", admin,
       {"texts": ["Security smoke test: the turtle lives in a lake."],
        "metadatas": [{"source": "smoke.md"}]})
-result = check("/search", 200, "POST", reader, {"query": "turtle lake"})
+result = check("/search?query=turtle%20lake", 200, "POST", reader)
 assert result["count"] > 0
 check("/documents", 403, "DELETE", reader, {"filter": {"source": "smoke.md"}})
 check("/query/multimodal/url", 403, "POST", reader,
