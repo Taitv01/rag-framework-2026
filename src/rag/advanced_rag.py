@@ -56,6 +56,7 @@ from src.core.index_transaction import IndexJournal, IndexRecoveryRequired
 from src.monitoring.tracing import record_steps, step
 from src.utils.rwlock import ReadWriteLock
 from src.rag.multimodal import build_multimodal_prompt
+from src.rag.security import EVIDENCE_POLICY
 from src.rag.graph_index import GraphIndex, GraphUpdate
 from src.rag.document_cards import (
     MAX_CONSECUTIVE_CARD_FAILURES,
@@ -180,6 +181,7 @@ class AdvancedRAG:
     _journal = None
     _index_failed = False
     _corpus_epoch = 0
+    _secure_generation = False
 
     def __init__(
         self,
@@ -229,6 +231,7 @@ class AdvancedRAG:
         max_context_communities: int = 2,
         strict_restore: bool = False,
         transaction_journal_path: Optional[str] = None,
+        secure_generation: bool = False,
     ):
         """
         Initialize Advanced RAG.
@@ -338,6 +341,7 @@ class AdvancedRAG:
         self.grading = grading
         self.min_relevance_score = min_relevance_score
         self.system_prompt = system_prompt or self._get_default_system_prompt()
+        self._secure_generation = secure_generation
 
         # Context window validation
         from src.utils.context_validator import ContextValidator
@@ -1178,6 +1182,8 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
 
     def _generate(self, prepared: PreparedQuery, **kwargs) -> str:
         with step("generate", input={"question": prepared.question, "sources": len(prepared.docs)}) as s:
+            if self._secure_generation:
+                kwargs["system_prompt"] = EVIDENCE_POLICY
             answer = self.llm.generate(prepared.prompt, **kwargs)
             s.update(output=answer)
         return answer
@@ -1265,12 +1271,12 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
                 )
 
         # Web results change quickly: do not cache answers built on them.
-        if not prepared.web_docs:
+        if not prepared.web_docs and not self._secure_generation:
             self._cache_put(prepared.question, answer, prepared.cache_scope)
         return answer
 
     def _cache_get(self, question: str, scope: Optional[str] = None) -> Optional[str]:
-        if not self._cache:
+        if not self._cache or self._secure_generation:
             return None
         try:
             cached = self._cache.get(self.embeddings.embed_query(question), scope=scope)
@@ -1583,6 +1589,8 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         context = self._build_context(docs) if docs else ""
         prompt = build_multimodal_prompt(question, context)
         model_client = llm or self.llm
+        if self._secure_generation:
+            kwargs["system_prompt"] = EVIDENCE_POLICY
         answer = model_client.generate_multimodal(prompt, media, **kwargs)
         sources = self._format_sources(docs)
 
@@ -1855,6 +1863,8 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             return
 
         full_response = []
+        if self._secure_generation:
+            kwargs["system_prompt"] = EVIDENCE_POLICY
         for token in self.llm.stream(prepared.prompt, **kwargs):
             full_response.append(token)
             yield token

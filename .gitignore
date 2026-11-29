@@ -126,3 +126,9 @@ data/ingest-spool/
 
 # Local transactional journal contains original document data and vectors.
 data/index-journal.sqlite3*
+
+# Local secret and security report files
+*.pem
+*.key
+auth.json
+security-reports/

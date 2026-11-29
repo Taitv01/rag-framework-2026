@@ -23,6 +23,7 @@ ENV PATH="/opt/venv/bin:${PATH}"
 
 COPY requirements.txt ./
 RUN pip install --upgrade pip setuptools wheel \
+    && pip install torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install -r requirements.txt
 
 FROM base AS runtime
@@ -30,7 +31,7 @@ FROM base AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 libgl1 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --shell /usr/sbin/nologin appuser
+    && useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:${PATH}"

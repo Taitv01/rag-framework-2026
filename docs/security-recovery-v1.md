@@ -12,3 +12,6 @@ Replay is whole-job retry, not intra-document checkpointing or exactly-once sema
 
 ## Transactional Index Engine
 Production enables a SQLite undo journal by default beside the job state file. See [transactional-index.md](transactional-index.md). The journal protects Qdrant point mutations and the Markdown manifest, not external Neo4j or independent processes.
+
+## Security Acceptance Gate
+See [security-acceptance.md](security-acceptance.md) for CI gates and explicit production security boundaries.

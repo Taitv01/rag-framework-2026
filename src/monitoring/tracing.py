@@ -161,7 +161,7 @@ def step(
         if observation is not None:
             try:
                 if error is not None and not isinstance(error, GeneratorExit):
-                    observation.update(level="ERROR", status_message=f"{type(error).__name__}: {error}")
+                    observation.update(level="ERROR", status_message=type(error).__name__)
                 if scope is not None:
                     scope.__exit__(None, None, None)
                 else:

@@ -61,6 +61,7 @@ from src.core.llm import LLMManager
 from src.rag import NaiveRAG, AdvancedRAG
 from src.api.jobs import IngestJobs, QueueFull
 from src.api.body_limit import BodyLimitMiddleware
+from src.rag.security import EVIDENCE_POLICY
 from src.auth import RateLimiter
 from src.core.document_loader import DocumentLoader
 from src.monitoring import LangfuseTracer
@@ -450,6 +451,8 @@ def create_app(
     job_state_path = kwargs.pop("job_state_path", config.get("INGEST_JOB_STATE_PATH") or None)
     if production and not job_state_path:
         raise ValueError("Production requires INGEST_JOB_STATE_PATH")
+    if production and not scoped_keys["admin"]:
+        raise ValueError("Production requires an admin key")
     journal_path = kwargs.pop("transaction_journal_path", config.get("INDEX_JOURNAL_PATH") or None)
     if production and not journal_path:
         journal_path = str(Path(job_state_path).resolve().parent / "index-journal.sqlite3")
@@ -509,7 +512,10 @@ def create_app(
     )
 
     # Initialize Langfuse Tracer
-    tracer = LangfuseTracer()
+    # External tracing includes prompts, retrieved content and model outputs.
+    # Explicit opt-in is required in production; local behavior is unchanged.
+    tracer = LangfuseTracer(enabled=False if production and not config.get_bool(
+        "ALLOW_EXTERNAL_TRACING", default=False) else None)
 
     @app.middleware("http")
     async def api_guard(request: Request, call_next):
@@ -574,8 +580,12 @@ def create_app(
         raise ValueError("Unsupported API RAG pipeline")
     if production and (vector_store_provider != "qdrant" or rag_type != "advanced"):
         raise ValueError("Production API requires Advanced RAG and Qdrant")
-    if production and vector_store_url and not vector_store_api_key:
-        raise ValueError("Production remote Qdrant requires an API key")
+    if production and vector_store_url and (not vector_store_api_key or len(vector_store_api_key) < 32):
+        raise ValueError("Production remote Qdrant requires a strong API key")
+    if production and vector_store_url == ":memory:":
+        raise ValueError("Production cannot use an in-memory Qdrant index")
+    if production and kwargs.get("use_web_search"):
+        raise ValueError("Production web fallback requires a separate security review")
     # Initialize RAG
     if rag_type == "advanced":
         rag = AdvancedRAG(
@@ -590,6 +600,7 @@ def create_app(
             vector_store_api_key=vector_store_api_key,
             strict_restore=production,
             transaction_journal_path=journal_path,
+            secure_generation=production,
             **kwargs
         )
     else:
@@ -756,7 +767,7 @@ def create_app(
                 trace.update(output=res.answer)
                 return res
             except Exception as e:
-                logger.error(f"Query failed: {e}")
+                logger.error("Query failed (%s)", type(e).__name__)
                 trace.update(output=f"error: {type(e).__name__}")
                 raise HTTPException(status_code=500, detail=error_detail(e))
 
@@ -826,7 +837,7 @@ def create_app(
                 yield _sse({"status": "done", "citations": citations, "invalid_citations": invalid})
                 trace.update(output=answer)
             except Exception as e:
-                logger.error(f"Streaming error: {e}")
+                logger.error("Streaming error (%s)", type(e).__name__)
                 yield _sse({"status": "error", "detail": error_detail(e)})
                 trace.update(output=f"error: {type(e).__name__}")
 
@@ -920,6 +931,9 @@ def create_app(
         request: MultimodalURLRequest,
     ) -> tuple[List[Dict[str, str]], List[Dict[str, Any]]]:
         """Validate remote references without fetching them on this server."""
+        if production:
+            # Provider-side fetching and redirects are outside our egress controls.
+            raise HTTPException(status_code=403, detail="Remote media URLs disabled in production; upload media instead")
         if len(request.media) > max_multimodal_files:
             raise HTTPException(
                 status_code=413,
@@ -1067,7 +1081,8 @@ def create_app(
                 f"RAG context:\n{context or '(no retrieved context)'}\n\n"
                 f"User question:\n{question}"
             )
-            answer = await asyncio.to_thread(app.state.ox_llm.generate, prompt)
+            options = {"system_prompt": EVIDENCE_POLICY} if production else {}
+            answer = await asyncio.to_thread(app.state.ox_llm.generate, prompt, **options)
             response = OxQueryResponse(
                 answer=answer,
                 sources=sources,
@@ -1155,7 +1170,7 @@ def create_app(
                 count=num_chunks,
             )
         except Exception as e:
-            logger.error(f"Add documents failed: {e}")
+            logger.error("Add documents failed (%s)", type(e).__name__)
             raise HTTPException(status_code=500, detail=error_detail(e))
 
     @app.get("/documents", tags=["Documents"])
@@ -1182,7 +1197,7 @@ def create_app(
         try:
             removed = rag.delete_documents(request.filter)
         except Exception as e:
-            logger.error(f"Delete documents failed: {e}")
+            logger.error("Delete documents failed (%s)", type(e).__name__)
             raise HTTPException(status_code=500, detail=error_detail(e))
         if not removed:
             raise HTTPException(status_code=404, detail="No indexed document matches the filter")
@@ -1312,7 +1327,7 @@ def create_app(
             ]
             return {"results": results, "count": len(results)}
         except Exception as e:
-            logger.error(f"Search failed: {e}")
+            logger.error("Search failed (%s)", type(e).__name__)
             raise HTTPException(status_code=500, detail=error_detail(e))
 
     return app

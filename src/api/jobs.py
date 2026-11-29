@@ -159,7 +159,10 @@ class IngestJobs:
             chunks = work()
             self._update(job_id, status="succeeded", chunks=chunks)
         except Exception as e:
-            logger.exception(f"Ingest job {job_id} failed")
+            if self.expose_errors:
+                logger.exception(f"Ingest job {job_id} failed")
+            else:
+                logger.error("Ingest job %s failed (%s)", job_id, type(e).__name__)
             detail = f"{type(e).__name__}: {e}" if self.expose_errors else "Ingestion failed"
             self._update(job_id, status="failed", error=detail)
             # Failed recovery must retain the payload for an operator retry.

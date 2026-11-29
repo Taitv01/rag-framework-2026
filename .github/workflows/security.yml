@@ -1,0 +1,103 @@
+name: Security acceptance
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gitleaks full available history (redacted)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact=100 --no-banner --log-opts="--all" /repo
+      - name: Gitleaks current files (redacted)
+        if: always()
+        run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 --no-banner /repo
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "bandit==1.8.6"
+      - name: Bandit medium/high severity and medium/high confidence
+        run: bandit -r src scripts -ll -ii -f json -o bandit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bandit-report
+          path: bandit.json
+
+  prompt-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - run: python -m pytest -q tests/test_security_acceptance.py tests/test_security_data_integrity.py
+
+  docker-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build actual production image
+        id: build
+        run: docker build --pull -t ultimate-rag:local .
+      - name: Audit resolved runtime Python dependencies
+        run: |
+          docker run --rm --entrypoint python ultimate-rag:local -m pip freeze --all > runtime-requirements.txt
+          pip install "pip-audit==2.9.0"
+          pip-audit --no-deps --disable-pip -r runtime-requirements.txt -f json -o pip-audit.json
+      - name: Trivy image HIGH and CRITICAL vulnerabilities
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          docker save ultimate-rag:local -o "$RUNNER_TEMP/rag-image.tar"
+          docker run --rm -v "$RUNNER_TEMP:/scan" aquasec/trivy:0.76.1 image \
+            --input /scan/rag-image.tar --scanners vuln --severity HIGH,CRITICAL \
+            --exit-code 1 --format json --output /scan/trivy.json --timeout 15m
+      - name: Docker Compose production smoke test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash scripts/security_smoke.sh
+      - name: Collect security reports
+        if: always()
+        run: |
+          mkdir -p security-reports
+          cp runtime-requirements.txt pip-audit.json "$RUNNER_TEMP/trivy.json" security-reports/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-security-reports
+          path: security-reports/

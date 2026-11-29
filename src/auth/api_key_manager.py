@@ -15,6 +15,7 @@ Usage:
 from typing import Optional, Dict, Any
 from datetime import datetime
 import secrets
+import hashlib
 
 
 class APIKeyManager:
@@ -57,7 +58,7 @@ class APIKeyManager:
         """
         key = f"rag_{secrets.token_urlsafe(32)}"
 
-        self.keys[key] = {
+        self.keys[hashlib.sha256(key.encode()).hexdigest()] = {
             "user_id": user_id,
             "name": name,
             "permissions": permissions or ["read"],
@@ -78,7 +79,7 @@ class APIKeyManager:
         Returns:
             User ID or None
         """
-        record = self.keys.get(key)
+        record = self.keys.get(hashlib.sha256(key.encode()).hexdigest())
 
         if not record or not record["is_active"]:
             return None
@@ -93,8 +94,9 @@ class APIKeyManager:
         Args:
             key: API key
         """
-        if key in self.keys:
-            self.keys[key]["is_active"] = False
+        fingerprint = hashlib.sha256(key.encode()).hexdigest()
+        if fingerprint in self.keys:
+            self.keys[fingerprint]["is_active"] = False
 
     def list_keys(self, user_id: str) -> list:
         """

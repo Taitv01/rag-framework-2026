@@ -6,6 +6,10 @@ services:
     image: ultimate-rag:local
     container_name: rag-api
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
@@ -25,6 +29,8 @@ services:
       QDRANT_API_KEY: ${QDRANT_API_KEY:?Set a strong Qdrant API key}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379/0}
       RAG_PRODUCTION: "true"
+      RAG_DISABLE_DOTENV: "1"
+      ALLOW_EXTERNAL_TRACING: "false"
       ENABLE_API_AUTH: "true"
       API_KEYS: ${API_KEYS:?Set a strong unique admin API key}
       API_READ_KEYS: ${API_READ_KEYS:-}
