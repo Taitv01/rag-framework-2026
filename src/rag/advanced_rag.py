@@ -734,7 +734,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             {(chunk.metadata or {}).get("source") for chunk in self._chunks if not keep(chunk)}
             - {(chunk.metadata or {}).get("source") for chunk in kept}
         )
-        self._documents = [
+        kept_documents = [
             doc for doc in self._documents
             if keep(doc) and (doc.metadata or {}).get("source") not in gone
         ]
@@ -746,6 +746,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             if obsolete:
                 self.vector_store.delete(ids=obsolete)
         self.vector_store.persist()
+        self._documents = kept_documents
         self._chunks = kept
         if not keep_card:
             if self._card_store is not None:
@@ -932,9 +933,15 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
                          if any(metadata_matches(chunk.metadata, f) for f, _ in drops)):
             raise RuntimeError("Legacy chunks lack stable IDs; migrate before replacement")
         fresh = [chunk for chunk in retrieval_chunks if chunk.metadata["chunk_id"] not in old_ids]
+        old_by_id = {chunk.metadata.get("chunk_id"): chunk for chunk in self._chunks}
+        # Stable IDs may be reused with changed metadata; update those payloads too.
+        changed = [chunk for chunk in retrieval_chunks
+                   if chunk.metadata["chunk_id"] in old_by_id
+                   and chunk.metadata != old_by_id[chunk.metadata["chunk_id"]].metadata]
         fresh_ids = [chunk.metadata["chunk_id"] for chunk in fresh]
         try:
             self._add_chunks_to_vector_store(fresh)
+            self._add_chunks_to_vector_store(changed)
             self.vector_store.persist()
         except Exception:
             if fresh_ids:

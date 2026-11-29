@@ -60,6 +60,7 @@ from src import __version__
 from src.core.llm import LLMManager
 from src.rag import NaiveRAG, AdvancedRAG
 from src.api.jobs import IngestJobs, QueueFull
+from src.api.body_limit import BodyLimitMiddleware
 from src.auth import RateLimiter
 from src.core.document_loader import DocumentLoader
 from src.monitoring import LangfuseTracer
@@ -495,6 +496,7 @@ def create_app(
         redoc_url="/redoc",
     )
 
+    app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,

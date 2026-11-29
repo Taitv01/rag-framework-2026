@@ -63,3 +63,9 @@ def make_rag(monkeypatch, tmp_path):
         return rag, chat
 
     return build
+
+
+@pytest.fixture(autouse=True)
+def trust_test_generated_faiss_indexes(monkeypatch):
+    """All FAISS files in tests are produced locally in temporary directories."""
+    monkeypatch.setenv("RAG_TRUST_FAISS_INDEX", "true")

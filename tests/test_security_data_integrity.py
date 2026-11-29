@@ -90,3 +90,68 @@ def test_failed_replacement_keeps_old_chunks(make_rag, monkeypatch, tmp_path):
     stored = rag.vector_store.get_all_documents()
     assert any("golden turtle" in c.page_content for c in stored)
     assert not any("silver dragon" in c.page_content for c in stored)
+
+
+
+def test_untrusted_faiss_index_fails_closed(tmp_path, monkeypatch):
+    from langchain_core.documents import Document
+    from src.core.vector_store import VectorStoreManager
+    from tests.fakes import fake_embeddings_manager
+
+    store = VectorStoreManager("faiss", fake_embeddings_manager(), persist_directory=str(tmp_path))
+    store.add_documents([Document(page_content="trusted fixture")], ids=["fixture"])
+    store.persist()
+    store.close()
+    monkeypatch.delenv("RAG_TRUST_FAISS_INDEX", raising=False)
+    reopened = VectorStoreManager("faiss", fake_embeddings_manager(), persist_directory=str(tmp_path))
+    with pytest.raises(ValueError, match="RAG_TRUST_FAISS_INDEX"):
+        reopened.get_all_documents()
+
+
+def test_auth_storage_hashes_and_migrates_legacy_keys(tmp_path):
+    from src.auth.auth_manager import AuthManager
+
+    path = tmp_path / "auth.json"
+    auth = AuthManager(str(path))
+    auth.create_user("reader")
+    secret = auth.create_api_key("reader", permissions=["read"])
+    assert secret not in path.read_text()
+    assert AuthManager(str(path)).check_permission(secret, "read")
+
+    data = json.loads(path.read_text())
+    record = next(iter(data["api_keys"].values()))
+    record["key"] = secret
+    data["api_keys"] = {secret: record}
+    data.pop("version")
+    path.write_text(json.dumps(data))
+    migrated = AuthManager(str(path))
+    assert migrated.verify_api_key(secret).id == "reader"
+    assert secret not in path.read_text()
+    migrated.revoke_api_key(secret)
+    assert not AuthManager(str(path)).check_permission(secret, "read")
+
+
+def test_chunked_request_body_limit():
+    import asyncio
+    import httpx
+    from fastapi import FastAPI, Request
+    from src.api.body_limit import BodyLimitMiddleware
+
+    app = FastAPI()
+    app.add_middleware(BodyLimitMiddleware, max_bytes=8)
+
+    @app.post("/")
+    async def endpoint(request: Request):
+        return {"size": len(await request.body())}
+
+    async def chunks():
+        yield b"12345"
+        yield b"67890"
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://test") as client:
+            assert (await client.post("/", content=chunks())).status_code == 413
+            assert (await client.post("/", content=b"123")).json() == {"size": 3}
+
+    asyncio.run(run())

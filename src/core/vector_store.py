@@ -314,10 +314,19 @@ class VectorStoreManager:
             self._store = FAISS.from_documents(documents, self.embeddings.embeddings, ids=ids)
         else:
             existing = set(self._store.index_to_docstore_id.values())
+            # Compute embeddings before deleting existing IDs; provider failure
+            # must not destroy a valid earlier version.
             replaced = [doc_id for doc_id in ids if doc_id in existing]
+            texts = [doc.page_content for doc in documents]
+            vectors = self.embeddings.embeddings.embed_documents(texts)
+            if len(vectors) != len(documents):
+                raise RuntimeError("Embedding count mismatch")
             if replaced:
                 self._store.delete(replaced)
-            self._store.add_documents(documents, ids=ids)
+            self._store.add_embeddings(
+                list(zip(texts, vectors)),
+                metadatas=[doc.metadata for doc in documents], ids=ids,
+            )
         return ids
 
     def similarity_search(
