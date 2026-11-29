@@ -131,7 +131,7 @@ LANGFUSE_HOST=https://cloud.langfuse.com
 
 # Server & Auth Settings
 ENABLE_API_AUTH=false
-API_KEYS=rag_secret_key_123
+# Set API_KEYS to a freshly generated random admin key before enabling auth.
 CORS_ORIGINS=http://localhost:3000,http://localhost:8000
 MAX_MULTIMODAL_FILES=4
 MAX_MULTIMODAL_TOTAL_SIZE_MB=50

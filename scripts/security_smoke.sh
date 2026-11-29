@@ -11,7 +11,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     echo "::add-mask::$key"
   done
 fi
-export OPENAI_API_KEY="" ANTHROPIC_API_KEY="" OPENROUTER_API_KEY=""
+unset OPENAI_API_KEY ANTHROPIC_API_KEY OPENROUTER_API_KEY
 export DEFAULT_EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 export ENABLE_DOCUMENT_CARDS=false ENABLE_RERANKING=false ENABLE_GRAPH=false ENABLE_CACHE=false
 mkdir -p data logs

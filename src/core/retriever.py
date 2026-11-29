@@ -943,7 +943,7 @@ Passage / Đoạn văn:"""
             doc.page_content[:500],
         ]
         raw_key = "\n".join(key_parts)
-        return hashlib.sha1(raw_key.encode("utf-8")).hexdigest()
+        return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
     def _filter_documents(
         self,

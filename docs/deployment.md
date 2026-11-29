@@ -137,7 +137,7 @@ When `ENABLE_API_AUTH=true`, pass the key with `X-API-Key`:
 ```bash
 curl -X POST http://localhost:8000/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: replace_with_a_long_random_key" \
+  -H "X-API-Key: $API_KEYS" \
   -d '{"question":"RAG này đang có những tài liệu nào?","k":5}'
 ```
 

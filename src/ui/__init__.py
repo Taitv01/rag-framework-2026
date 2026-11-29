@@ -243,10 +243,10 @@ def main():
     )
 
     ui.launch(
-        server_name="0.0.0.0",
+        server_name="127.0.0.1",
         server_port=7860,
         share=False,
-        show_error=True,
+        show_error=False,
     )
 
 

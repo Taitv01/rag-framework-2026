@@ -11,3 +11,5 @@
 - Remaining: real-model adversarial tests, parser isolation, credential issuer verification, dependency lockfile/image digests, Redis authentication/rate limiting, backup/restore and branch protection.
 
 Legacy SHA-1 identifiers for parent chunks/cards/graph are explicitly non-security hashes to preserve existing collection IDs. Cache keys now use SHA-256. The scanner summary prints only rule identifiers and locations, not matched values. CI-only smoke refuses to run outside GitHub-hosted runners.
+
+Historical Gitleaks detections are intentionally not broadly allowlisted. Current examples have been replaced with runtime variable references; the CI-only script unsets provider credentials. A documented low-entropy example is not evidence that no deployment ever used it; rotate any reused example key. Historical scan findings remain blocking until reviewed individually. Gradio binds loopback and hides raw UI errors by default; retrieval deduplication uses SHA-256, while legacy stable story IDs remain non-security hashes for backwards compatibility.

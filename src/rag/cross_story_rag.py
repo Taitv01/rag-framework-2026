@@ -55,7 +55,7 @@ def tokenize_for_match(value: str) -> List[str]:
 
 
 def stable_story_id(title: str, text: str) -> str:
-    digest = hashlib.sha1(f"{title}\n{text}".encode("utf-8", errors="replace")).hexdigest()
+    digest = hashlib.sha1(f"{title}\n{text}".encode("utf-8", errors="replace"), usedforsecurity=False).hexdigest()
     return digest[:12]
 
 
