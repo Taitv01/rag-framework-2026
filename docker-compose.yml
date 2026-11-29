@@ -22,10 +22,18 @@ services:
       DEFAULT_VECTOR_STORE: ${DOCKER_DEFAULT_VECTOR_STORE:-qdrant}
       DEFAULT_COLLECTION_NAME: ${DOCKER_COLLECTION_NAME:-rag_documents}
       QDRANT_URL: ${DOCKER_QDRANT_URL:-http://qdrant:6333}
-      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?Set a strong Qdrant API key}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379/0}
-      ENABLE_API_AUTH: ${DOCKER_ENABLE_API_AUTH:-true}
-      API_KEYS: ${API_KEYS:-rag_change_me}
+      RAG_PRODUCTION: "true"
+      ENABLE_API_AUTH: "true"
+      API_KEYS: ${API_KEYS:?Set a strong unique admin API key}
+      API_READ_KEYS: ${API_READ_KEYS:-}
+      API_WRITE_KEYS: ${API_WRITE_KEYS:-}
+      INGEST_JOB_STATE_PATH: /app/data/ingest-jobs.json
+      MAX_PENDING_JOBS: ${MAX_PENDING_JOBS:-16}
+      MAX_INGEST_FILES: ${MAX_INGEST_FILES:-10}
+      MAX_INGEST_TOTAL_SIZE_MB: ${MAX_INGEST_TOTAL_SIZE_MB:-50}
+      MAX_REQUEST_BODY_MB: ${MAX_REQUEST_BODY_MB:-64}
       API_RATE_LIMIT: ${API_RATE_LIMIT:-100}
       API_RATE_LIMIT_WINDOW: ${API_RATE_LIMIT_WINDOW:-60}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-25}
@@ -43,11 +51,14 @@ services:
       HF_HOME: /app/.cache/huggingface
       TRANSFORMERS_CACHE: /app/.cache/huggingface
     ports:
-      - "${RAG_API_PORT:-8000}:8000"
+      - "127.0.0.1:${RAG_API_PORT:-8000}:8000"
     volumes:
       - ./data:/app/data
       - ./logs:/app/logs
       - huggingface_cache:/app/.cache/huggingface
+    networks:
+      - default
+      - backend
     depends_on:
       qdrant:
         condition: service_healthy
@@ -68,9 +79,10 @@ services:
     image: qdrant/qdrant:latest
     container_name: rag-qdrant
     restart: unless-stopped
-    ports:
-      - "${QDRANT_PORT:-6333}:6333"
-      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?Set a strong Qdrant API key}
+    networks:
+      - backend
     volumes:
       - qdrant_storage:/qdrant/storage
     healthcheck:
@@ -85,8 +97,8 @@ services:
     container_name: rag-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    networks:
+      - backend
     volumes:
       - redis_data:/data
     healthcheck:
@@ -99,3 +111,7 @@ volumes:
   qdrant_storage:
   redis_data:
   huggingface_cache:
+
+networks:
+  backend:
+    internal: true

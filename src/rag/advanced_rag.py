@@ -568,9 +568,9 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             cards = self._write_cards(docs)
             graph = self._graph.prepare(docs) if self._graph is not None else None
             with self._index_lock.write():
-                for filter in replaced or []:
-                    self._drop_matching(filter, keep_card=True)
-                return self._index_loaded_documents(docs, cards, graph)
+                return self._index_loaded_documents(
+                    docs, cards, graph, drops=[(f, True) for f in replaced or []],
+                )
 
     def add_files(
         self,
@@ -654,11 +654,11 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
                 docs = self.document_loader.load_markdown_directory(
                     directory,
                     metadata=metadata,
-                    strict=strict,
+                    strict=True,
                 )
             else:
                 docs = self._load_folder_files(
-                    directory, result.added + result.updated + missing, metadata, strict
+                    directory, result.added + result.updated + missing, metadata, True
                 )
 
             # What leaves the index before the loaded files go in: (filter, keep_card).
@@ -681,9 +681,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
                     dropped=lambda metadata: any(metadata_matches(metadata, filter) for filter in leaving),
                 )
             with self._index_lock.write():
-                for filter, keep_card in drops:
-                    self._drop_matching(filter, keep_card=keep_card)
-                chunks_indexed = self._index_loaded_documents(docs, cards, graph)
+                chunks_indexed = self._index_loaded_documents(docs, cards, graph, drops=drops)
             indexer.save_manifest(Path(result.manifest_path), current_manifest)
 
             result.documents_loaded = len(docs)
@@ -714,7 +712,8 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             docs.extend(loaded)
         return docs
 
-    def _drop_matching(self, filter: Dict[str, Any], keep_card: bool = False) -> int:
+    def _drop_matching(self, filter: Dict[str, Any], keep_card: bool = False,
+                       preserve_ids: Optional[set] = None) -> int:
         """Remove the documents a metadata filter matches from memory and the stores.
 
         ``keep_card`` keeps their document cards (and knowledge graph), for
@@ -739,9 +738,15 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             doc for doc in self._documents
             if keep(doc) and (doc.metadata or {}).get("source") not in gone
         ]
-        self._chunks = kept
-        self.vector_store.delete(filter=filter)
+        if preserve_ids is None:
+            self.vector_store.delete(filter=filter)
+        else:
+            obsolete = [chunk.metadata["chunk_id"] for chunk in self._chunks
+                        if not keep(chunk) and chunk.metadata["chunk_id"] not in preserve_ids]
+            if obsolete:
+                self.vector_store.delete(ids=obsolete)
         self.vector_store.persist()
+        self._chunks = kept
         if not keep_card:
             if self._card_store is not None:
                 self._cards = {key: card for key, card in self._cards.items() if keep(card)}
@@ -866,6 +871,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         all_docs: List[Document],
         cards: Optional[List[Document]] = None,
         graph: Optional[GraphUpdate] = None,
+        drops: Optional[List[tuple]] = None,
     ) -> int:
         """Split, index, and register already-loaded documents (their cards and graph).
 
@@ -873,12 +879,13 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         ``GraphIndex.prepare``, outside the index lock; when None they are
         written here.
         """
+        drops = drops or []
         if not all_docs:
+            for filter, keep_card in drops:
+                self._drop_matching(filter, keep_card=keep_card)
             self._apply_graph(graph)  # documents dropped just before change the graph too
             self._refresh_retriever()
             return 0
-
-        self._documents.extend(all_docs)
 
         # Split into chunks (contextual or standard)
         if self._contextual_chunker:
@@ -915,17 +922,37 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
         retrieval_chunks = child_chunks if child_chunks else chunks
         MarkdownFolderIndexer().assign_stable_chunk_ids(retrieval_chunks)
 
-        # The store overwrites chunks by id; keep the in-memory list in step.
-        new_ids = {chunk.metadata.get("chunk_id") for chunk in retrieval_chunks}
+        # Stage fresh chunk IDs before deleting the previous version. If embedding
+        # or upsert fails, the old index remains available. This is not a
+        # distributed transaction: failure during cleanup/graph/card writes still
+        # requires operator recovery.
+        new_ids = {chunk.metadata["chunk_id"] for chunk in retrieval_chunks}
+        old_ids = {chunk.metadata.get("chunk_id") for chunk in self._chunks}
+        if drops and any(not chunk.metadata.get("chunk_id") for chunk in self._chunks
+                         if any(metadata_matches(chunk.metadata, f) for f, _ in drops)):
+            raise RuntimeError("Legacy chunks lack stable IDs; migrate before replacement")
+        fresh = [chunk for chunk in retrieval_chunks if chunk.metadata["chunk_id"] not in old_ids]
+        fresh_ids = [chunk.metadata["chunk_id"] for chunk in fresh]
+        try:
+            self._add_chunks_to_vector_store(fresh)
+            self.vector_store.persist()
+        except Exception:
+            if fresh_ids:
+                try:
+                    self.vector_store.delete(ids=fresh_ids)
+                    self.vector_store.persist()
+                except Exception:
+                    logger.exception("Staged chunk cleanup failed; index requires recovery")
+            raise
+        for filter, keep_card in drops:
+            self._drop_matching(filter, keep_card=keep_card, preserve_ids=new_ids)
+        self._documents.extend(all_docs)
         self._chunks = [
             chunk for chunk in self._chunks
             if (chunk.metadata or {}).get("chunk_id") not in new_ids
         ]
         self._chunks.extend(retrieval_chunks)
 
-        # Add to vector store
-        self._add_chunks_to_vector_store(retrieval_chunks)
-        self.vector_store.persist()
         self._store_cards(self._write_cards(all_docs) if cards is None else cards)
         if self._graph is not None:
             self._apply_graph(self._graph.prepare(all_docs) if graph is None else graph)

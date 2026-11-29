@@ -7,6 +7,8 @@ Utilities for tracking Markdown knowledge folders by content hash.
 
 import hashlib
 import json
+import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -165,9 +167,17 @@ class MarkdownFolderIndexer:
             "version": 1,
             "files": files,
         }
-        with open(manifest_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False, sort_keys=True)
-            f.write("\n")
+        fd, name = tempfile.mkstemp(dir=manifest_path.parent, prefix=".manifest-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2, ensure_ascii=False, sort_keys=True)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(name, manifest_path)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
 
     def assign_stable_chunk_ids(self, chunks: List[Document]) -> List[str]:
         """Attach deterministic document_id and chunk_id metadata to chunks."""

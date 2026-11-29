@@ -24,6 +24,7 @@ Usage:
 
 from typing import Dict, List, Optional
 from collections import defaultdict
+from threading import RLock
 import time
 
 
@@ -61,6 +62,8 @@ class RateLimiter:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self.requests: Dict[str, List[float]] = defaultdict(list)
+        self._lock = RLock()
+        self._last_sweep = 0.0
 
     def is_allowed(self, key: str) -> bool:
         """
@@ -72,21 +75,20 @@ class RateLimiter:
         Returns:
             True if allowed, False if rate limited
         """
-        now = time.time()
-        window_start = now - self.window_seconds
-
-        # Clean old requests
-        self.requests[key] = [
-            ts for ts in self.requests[key]
-            if ts > window_start
-        ]
-
-        # Check if under limit
-        if len(self.requests[key]) < self.max_requests:
-            self.requests[key].append(now)
+        with self._lock:
+            now = time.monotonic()
+            window_start = now - self.window_seconds
+            if now - self._last_sweep >= self.window_seconds:
+                for identity in list(self.requests):
+                    if not self.requests[identity] or self.requests[identity][-1] <= window_start:
+                        del self.requests[identity]
+                self._last_sweep = now
+            timestamps = [ts for ts in self.requests.get(key, []) if ts > window_start]
+            if len(timestamps) >= self.max_requests:
+                return False
+            timestamps.append(now)
+            self.requests[key] = timestamps
             return True
-
-        return False
 
     def get_remaining(self, key: str) -> int:
         """
@@ -98,16 +100,14 @@ class RateLimiter:
         Returns:
             Number of remaining requests
         """
-        now = time.time()
-        window_start = now - self.window_seconds
-
-        # Clean old requests
-        self.requests[key] = [
-            ts for ts in self.requests[key]
-            if ts > window_start
-        ]
-
-        return max(0, self.max_requests - len(self.requests[key]))
+        with self._lock:
+            window_start = time.monotonic() - self.window_seconds
+            timestamps = [ts for ts in self.requests.get(key, []) if ts > window_start]
+            if timestamps:
+                self.requests[key] = timestamps
+            else:
+                self.requests.pop(key, None)
+            return max(0, self.max_requests - len(timestamps))
 
     def get_reset_time(self, key: str) -> Optional[float]:
         """
@@ -119,15 +119,13 @@ class RateLimiter:
         Returns:
             Seconds until reset, or None if not limited
         """
-        if self.get_remaining(key) > 0:
-            return None
-
-        # Find oldest request in window
-        if self.requests[key]:
-            oldest = min(self.requests[key])
-            return self.window_seconds - (time.time() - oldest)
-
-        return 0
+        with self._lock:
+            if self.get_remaining(key) > 0:
+                return None
+            timestamps = self.requests.get(key, [])
+            if timestamps:
+                return max(0.0, self.window_seconds - (time.monotonic() - min(timestamps)))
+            return 0
 
     def reset(self, key: str) -> None:
         """
@@ -136,12 +134,13 @@ class RateLimiter:
         Args:
             key: Rate limit key
         """
-        if key in self.requests:
-            del self.requests[key]
+        with self._lock:
+            self.requests.pop(key, None)
 
     def reset_all(self) -> None:
         """Reset all rate limits."""
-        self.requests.clear()
+        with self._lock:
+            self.requests.clear()
 
     def get_stats(self, key: str) -> Dict:
         """

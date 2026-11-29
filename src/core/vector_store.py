@@ -189,8 +189,11 @@ class VectorStoreManager:
         if index_file is None or not index_file.is_file():
             return None
 
-        # The pickle beside the index is the docstore this class saved; only
-        # configured persist directories are loaded.
+        # FAISS loads pickle data. Production API uses Qdrant; local callers
+        # must explicitly trust their persistent index before loading it.
+        import os
+        if os.getenv("RAG_TRUST_FAISS_INDEX", "").lower() not in {"1", "true", "yes"}:
+            raise ValueError("FAISS index loading requires RAG_TRUST_FAISS_INDEX=true")
         return FAISS.load_local(
             self.config.persist_directory,
             self.embeddings.embeddings,

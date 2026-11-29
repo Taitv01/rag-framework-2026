@@ -118,3 +118,6 @@ evals/*/runs/
 
 # Chat logs and exports
 Nâng cấp RAG _ Claude_*.txt
+
+# Durable local ingestion state (contains document names)
+data/ingest-jobs.json
