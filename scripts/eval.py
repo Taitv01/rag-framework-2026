@@ -228,6 +228,8 @@ def pipeline_settings(args, rag, index_seconds: float) -> dict:
         "graph_communities": rag.num_communities if rag.use_graph else None,
         "index_seconds": round(index_seconds, 2),
         "transaction_journal": bool(getattr(args, "transaction_journal", None)),
+        "bm25_engine": getattr(retriever, "_bm25_engine", "legacy"),
+        "adaptive_hybrid": getattr(retriever, "_adaptive_hybrid", "off"),
     }
 
 

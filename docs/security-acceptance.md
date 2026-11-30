@@ -52,3 +52,6 @@ CI 386 passed/one integration skip, lint green, recovery 26/26, all quality gate
 
 ## 94bd629 verification
 CI 394 passed/one integration skip, recovery 26/26 passed, all quality gates and real document embedding cache A/B passed. Both pip-audit scopes clean, Trivy 53 HIGH pairs/13 distinct Debian CVEs, three historical Gitleaks findings unchanged (tree zero). Phase 3 compact BM25 is opt-in, preserves score semantics and adds isolated RSS/refresh benchmark; no production default changes or security waiver.
+
+## 41732ed verification
+CI 401 passed/one integration skip; recovery 26/26 passed; all quality gates and compact score/top10 parity, document cache A/B passed. Both pip-audit scopes clean; Trivy 53 HIGH pairs/13 Debian CVEs and three historical Gitleaks findings unchanged, current tree zero. Phase 4 adds opt-in deterministic candidate planning and aggregate/tag quality evaluation. Existing security gates unchanged; no promotion or merge.

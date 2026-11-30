@@ -169,6 +169,9 @@ class RetrieverManager:
         self._bm25_token_stats = {"hits": 0, "misses": 0}
         self._bm25_frequency_stats = {"hits": 0, "misses": 0}
         # Opt-in candidate until measured acceptance; legacy remains default.
+        self._adaptive_hybrid = os.getenv("RAG_ADAPTIVE_HYBRID", "off").strip().lower()
+        if self._adaptive_hybrid not in ("on", "off"):
+            raise ValueError("RAG_ADAPTIVE_HYBRID must be on or off")
         self._bm25_engine = os.getenv("RAG_BM25_ENGINE", "legacy").strip().lower()
         if self._bm25_engine not in ("legacy", "postings", "compact"):
             raise ValueError("RAG_BM25_ENGINE must be legacy, postings or compact")
@@ -375,8 +378,16 @@ class RetrieverManager:
             List of relevant Document objects
         """
         k = k or self.config.k
+        explicit_weights = bm25_weight is not None or vector_weight is not None
         bm25_weight = self.config.bm25_weight if bm25_weight is None else bm25_weight
         vector_weight = self.config.vector_weight if vector_weight is None else vector_weight
+        candidate_k = k * 2
+        if getattr(self, "_adaptive_hybrid", "off") == "on" and not explicit_weights:
+            from src.core.adaptive_hybrid import plan_hybrid
+
+            plan = plan_hybrid(query, k, bm25_weight, vector_weight)
+            candidate_k = plan.candidate_k
+            bm25_weight, vector_weight = plan.bm25_weight, plan.vector_weight
 
         if not self._bm25:
             print("Warning: BM25 not initialized. Falling back to vector search.")
@@ -393,12 +404,12 @@ class RetrieverManager:
             if filter and not _metadata_matches(doc.metadata, filter):
                 continue
             bm25_results.append((doc, bm25_scores[i]))
-            if len(bm25_results) == k * 2:
+            if len(bm25_results) == candidate_k:
                 break
 
         # Vector search
         vector_results = self.vector_store.similarity_search_with_score(
-            query, k=k * 2, filter=filter
+            query, k=candidate_k, filter=filter
         )
 
         # Normalize scores
