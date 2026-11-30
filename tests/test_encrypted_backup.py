@@ -10,7 +10,7 @@ from src.core.encrypted_backup import (
     backup_encrypted, extract_archive, read_key, restore_encrypted, seal,
     unseal, verify_encrypted,
 )
-from test_disaster_recovery import FakeQdrant, state
+from tests.recovery_helpers import FakeQdrant, state
 
 
 def setup_paths(tmp_path):
