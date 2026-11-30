@@ -61,3 +61,6 @@ CI 414 passed/one integration skip; recovery 26/26 passed; quality and adaptive 
 
 ## 2c73b00 verification
 Standard CI 416 passed/one skip; recovery passed; combined golden-set gate passed. Load matrix 10k passed, 50k and 100k failed synthetic target recall in both legacy and combined, zero invalid results. Security unchanged: both pip-audit scopes clean, 53 HIGH Debian pairs/13 IDs, Gitleaks history three/current zero. Phase 5.1 adds opt-in lexical safeguard and keeps original failed configurations as explicit comparison; new guarded gate requires absolute and route-level recall floors, real model quality gate. No security waiver or default promotion.
+
+## 631049b verification
+CI 429 passed/one integration skip; recovery 26/26 passed (backup .105s, restore+validation 2.231s); guarded synthetic 10k/50k/100k load passed, original 50k/100k failed. Guarded real BGE-M3 golden-set gate passed. Both pip-audit inventories clean, Docker smoke passed, Trivy 53 HIGH pairs/13 CVEs, Gitleaks three history/current tree zero. Phase 6.0 adds a separate authored Vietnamese operations quality challenge with predeclared absolute and route-relative gates; no production promotion, no security waiver.

@@ -14,6 +14,8 @@ on:
     paths:
       - "src/**"
       - "evals/fairy_tales/**"
+      - "evals/operations_vi/**"
+      - "scripts/compare_operations_challenge.py"
       - "scripts/eval.py"
       - "pyproject.toml"
       - ".github/workflows/quality.yml"
@@ -125,6 +127,23 @@ jobs:
         run: python -m scripts.benchmark_sparse_bm25 --out bm25-ab.json
       - name: Real BGE-M3 document embedding cache A/B
         run: python -m scripts.benchmark_embedding_cache --out embedding-cache-ab.json
+      - name: Independent-domain operations challenge baseline
+        run: >-
+          python scripts/eval.py retrieval --eval-dir evals/operations_vi
+          --configs hybrid --device cpu --vector-store qdrant --out operations-legacy.json
+      - name: Independent-domain operations challenge guarded candidate
+        env:
+          RAG_BM25_ENGINE: compact
+          RAG_ADAPTIVE_HYBRID: "on"
+          RAG_DOCUMENT_EMBEDDING_CACHE: "on"
+          RAG_LEXICAL_COVERAGE: "on"
+        run: >-
+          python scripts/eval.py retrieval --eval-dir evals/operations_vi
+          --configs hybrid --device cpu --vector-store qdrant --out operations-guarded.json
+      - name: Operations challenge absolute and route quality gate
+        run: >-
+          python -m scripts.compare_operations_challenge operations-legacy.json
+          operations-guarded.json --out operations-challenge-ab.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -143,3 +162,6 @@ jobs:
             combined-hybrid-ab.json
             retrieval-guarded.json
             guarded-hybrid-ab.json
+            operations-legacy.json
+            operations-guarded.json
+            operations-challenge-ab.json
