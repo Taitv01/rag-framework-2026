@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-FROM python:3.11-slim-trixie AS base
+ARG PYTHON_BASE=python:3.11-slim-trixie
+FROM ${PYTHON_BASE} AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

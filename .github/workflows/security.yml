@@ -119,8 +119,13 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP:/scan" aquasec/trivy:0.76.1 image \
             --input /scan/rag-image.tar --scanners vuln --severity HIGH,CRITICAL \
             --exit-code 1 --format json --output /scan/trivy.json --timeout 15m || status=$?
+          rm "$RUNNER_TEMP/rag-image.tar"
           python scripts/security_scan_summary.py trivy "$RUNNER_TEMP/trivy.json"
           exit "$status"
+      - name: Independent scan of the final container filesystem
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          bash scripts/security_rootfs_scan.sh ultimate-rag:local "$RUNNER_TEMP/trivy-rootfs.json"
       - name: Docker Compose production smoke test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash scripts/security_smoke.sh
@@ -128,7 +133,7 @@ jobs:
         if: always()
         run: |
           mkdir -p security-reports
-          for report in runtime-requirements.txt audit-requirements.txt pip-audit.json runtime-packaging.json "$RUNNER_TEMP/trivy.json"; do
+          for report in runtime-requirements.txt audit-requirements.txt pip-audit.json runtime-packaging.json "$RUNNER_TEMP/trivy.json" "$RUNNER_TEMP/trivy-rootfs.json"; do
             if [[ -f "$report" ]]; then cp "$report" security-reports/; fi
           done
       - uses: actions/upload-artifact@v4
