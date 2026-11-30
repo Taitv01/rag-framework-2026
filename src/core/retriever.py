@@ -169,6 +169,9 @@ class RetrieverManager:
         self._bm25_token_stats = {"hits": 0, "misses": 0}
         self._bm25_frequency_stats = {"hits": 0, "misses": 0}
         # Opt-in candidate until measured acceptance; legacy remains default.
+        self._lexical_coverage = os.getenv("RAG_LEXICAL_COVERAGE", "off").strip().lower()
+        if self._lexical_coverage not in ("on", "off"):
+            raise ValueError("RAG_LEXICAL_COVERAGE must be on or off")
         self._adaptive_hybrid = os.getenv("RAG_ADAPTIVE_HYBRID", "off").strip().lower()
         if self._adaptive_hybrid not in ("on", "off"):
             raise ValueError("RAG_ADAPTIVE_HYBRID must be on or off")
@@ -447,7 +450,20 @@ class RetrieverManager:
             reverse=True
         )
 
-        return [item["doc"] for item in sorted_results[:k]]
+        selected = [item["doc"] for item in sorted_results[:k]]
+        if (getattr(self, "_lexical_coverage", "off") == "on"
+                and not explicit_weights and bm25_weight > 0 and vector_weight > 0
+                and (self.config.bm25_weight, self.config.vector_weight) == (0.3, 0.7)):
+            from src.core.lexical_coverage import protected_lexical_document
+
+            protected = protected_lexical_document(bm25_results, k)
+            if protected is not None:
+                key = self._document_key(protected)
+                if all(self._document_key(doc) != key for doc in selected):
+                    # Preserve all but the lowest-ranked result. BM25 candidates
+                    # were already filtered above; no new search or extra result.
+                    selected = selected[:k - 1] + [protected]
+        return selected
 
     def search_with_reranking(
         self,

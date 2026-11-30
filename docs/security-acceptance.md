@@ -58,3 +58,6 @@ CI 401 passed/one integration skip; recovery 26/26 passed; all quality gates and
 
 ## 2c126d9 verification
 CI 414 passed/one integration skip; recovery 26/26 passed; quality and adaptive gates passed (87 cases, no case metric losses, NDCG .973382->.974088, P50 174.35/175.06ms, P95 196.776/195.45ms). All candidate flags remain opt-in. Both pip-audit scopes clean, 53 HIGH Debian pairs/13 CVEs and 3 historical Gitleaks findings unchanged. Phase 5 adds isolated synthetic server load matrix, combined real-model golden set and concurrent rollback regression; no scanner waiver or deployment.
+
+## 2c73b00 verification
+Standard CI 416 passed/one skip; recovery passed; combined golden-set gate passed. Load matrix 10k passed, 50k and 100k failed synthetic target recall in both legacy and combined, zero invalid results. Security unchanged: both pip-audit scopes clean, 53 HIGH Debian pairs/13 IDs, Gitleaks history three/current zero. Phase 5.1 adds opt-in lexical safeguard and keeps original failed configurations as explicit comparison; new guarded gate requires absolute and route-level recall floors, real model quality gate. No security waiver or default promotion.

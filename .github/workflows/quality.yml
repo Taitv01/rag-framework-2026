@@ -32,6 +32,7 @@ jobs:
       RAG_BM25_ENGINE: legacy
       RAG_DOCUMENT_EMBEDDING_CACHE: "off"
       RAG_ADAPTIVE_HYBRID: "off"
+      RAG_LEXICAL_COVERAGE: "off"
       HF_HOME: ${{ github.workspace }}/.cache/huggingface
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +106,19 @@ jobs:
         run: |
           python -m scripts.compare_adaptive_hybrid retrieval-ci.json retrieval-combined.json --out combined-hybrid-ab.json
           python scripts/eval.py compare retrieval-ci.json retrieval-combined.json --gate
+      - name: Guarded combined candidate (same real model and corpus)
+        env:
+          RAG_BM25_ENGINE: compact
+          RAG_ADAPTIVE_HYBRID: "on"
+          RAG_DOCUMENT_EMBEDDING_CACHE: "on"
+          RAG_LEXICAL_COVERAGE: "on"
+        run: >-
+          python scripts/eval.py retrieval --configs hybrid --device cpu
+          --vector-store qdrant --out retrieval-guarded.json
+      - name: Guarded candidate quality gate
+        run: |
+          python -m scripts.compare_adaptive_hybrid retrieval-ci.json retrieval-guarded.json --out guarded-hybrid-ab.json
+          python scripts/eval.py compare retrieval-ci.json retrieval-guarded.json --gate
       - name: Compact BM25 refresh and isolated RSS benchmark
         run: python -m scripts.benchmark_compact_bm25 --out compact-bm25-ab.json
       - name: Synthetic BM25 component benchmark
@@ -127,3 +141,5 @@ jobs:
             adaptive-hybrid-ab.json
             retrieval-combined.json
             combined-hybrid-ab.json
+            retrieval-guarded.json
+            guarded-hybrid-ab.json
