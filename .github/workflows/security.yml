@@ -92,7 +92,14 @@ jobs:
       - name: Build actual production image
         id: build
         run: docker build --pull -t ultimate-rag:local .
+      - name: Verify all runtime setuptools metadata and bundled wheels
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          docker run --rm -i --entrypoint python ultimate-rag:local - \
+            < scripts/check_runtime_packaging.py | tee runtime-packaging.json
       - name: Audit resolved runtime Python dependencies
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           docker run --rm --entrypoint python ultimate-rag:local -m pip freeze --all > runtime-requirements.txt
           pip install "pip-audit==2.9.0"
@@ -121,7 +128,7 @@ jobs:
         if: always()
         run: |
           mkdir -p security-reports
-          for report in runtime-requirements.txt audit-requirements.txt pip-audit.json "$RUNNER_TEMP/trivy.json"; do
+          for report in runtime-requirements.txt audit-requirements.txt pip-audit.json runtime-packaging.json "$RUNNER_TEMP/trivy.json"; do
             if [[ -f "$report" ]]; then cp "$report" security-reports/; fi
           done
       - uses: actions/upload-artifact@v4

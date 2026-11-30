@@ -40,6 +40,13 @@ def main():
             for vuln in target.get("Vulnerabilities") or []:
                 row = {key: vuln.get(key) for key in ("PkgName", "InstalledVersion",
                        "VulnerabilityID", "Severity", "FixedVersion", "Status")}
+                uid = (vuln.get("PkgIdentifier") or {}).get("UID")
+                if uid:
+                    row["inventory"] = [
+                        {key: pkg.get(key) for key in ("FilePath", "AnalyzedBy", "Layer")}
+                        for pkg in target.get("Packages", [])
+                        if (pkg.get("Identifier") or {}).get("UID") == uid
+                    ]
                 findings.append(row)
                 print(json.dumps(row))
         print(f"trivy: {len({v['VulnerabilityID'] for v in findings})} distinct vulnerability IDs")

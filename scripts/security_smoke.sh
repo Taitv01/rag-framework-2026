@@ -34,6 +34,15 @@ phase="non-root UID"
 uid="$(docker compose exec -T rag-api id -u | tr -d '\r\n')"
 [[ "$uid" == 10001 ]] || { echo "Unexpected UID: $uid"; exit 1; }
 echo "Non-root UID passed"
+phase="runtime file permissions"
+docker compose exec -T rag-api python -c '
+import os
+assert not os.access("/app/src", os.W_OK), "Application source is writable"
+assert not os.access("/opt/venv", os.W_OK), "Python venv is writable"
+assert os.access("/app/data", os.W_OK), "Data directory is not writable"
+assert os.access("/app/logs", os.W_OK), "Log directory is not writable"
+'
+echo "Runtime file permissions passed"
 phase="port isolation"
 # Inspect actual published port bindings, not the formatting/exit code of compose port.
 for service in qdrant redis; do

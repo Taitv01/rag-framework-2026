@@ -22,7 +22,7 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:${PATH}"
 
 COPY requirements.txt ./
-RUN pip install --upgrade pip setuptools wheel \
+RUN pip install --upgrade "pip>=26.3" "setuptools>=78.1.1" "wheel>=0.46.2" \
     && pip install torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install -r requirements.txt \
     && pip check
@@ -37,6 +37,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && /usr/local/bin/python -m pip install --no-cache-dir --upgrade \
         "pip>=26.3" "setuptools>=78.1.1" "wheel>=0.46.2" \
+    && rm -f /usr/local/lib/python3.11/ensurepip/_bundled/*.whl \
+    && /usr/local/bin/python -m pip check \
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /opt/venv /opt/venv
@@ -46,8 +48,10 @@ COPY src ./src
 COPY examples ./examples
 COPY README.md pyproject.toml ./
 
+# Runtime code and installed dependencies are root-owned; only data/log/cache
+# paths are writable by the application user.
 RUN mkdir -p /app/data /app/logs /app/.cache/huggingface \
-    && chown -R appuser:appuser /app
+    && chown -R appuser:appuser /app/data /app/logs /app/.cache/huggingface
 
 USER appuser
 
