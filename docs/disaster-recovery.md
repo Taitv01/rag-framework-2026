@@ -32,3 +32,25 @@ Dedicated drill now exercises encrypted snapshot backup, authenticated restore i
 
 ## 1.1 CI collection correction
 Commit e2bdb5c did not execute the encryption tests: pytest could not import the sibling test module because tests is a package. Move the shared fixture into tests/recovery_helpers.py and use package-qualified imports in both test modules. Keep all original assertions and the real two-node drill; acceptance requires the new run to execute and pass them, not just collect them.
+
+## 1.1 acceptance (9508018)
+Standard CI 369 passed, one integration skip covered by the dedicated drill. Recovery run 46386986731: 18 passed in 6.49 seconds; backup 0.121 s, restore 5.773 s, encrypted archive 286788 bytes, four synthetic collections restored and queried. No production SLA.
+
+## 1.2 — operational verification and retention planning (draft)
+Use a dedicated owner-only vault per corpus and key generation, on a trusted maintenance host. Store only .enc files in this directory. Set QDRANT_API_KEY via the approved credential store. Keep key and encrypted plaintext staging separate from vault and data. Ensure exclusive access during backup/monitor, including from external jobs. The existing API must be stopped and all Qdrant writers quiesced before a backup; the exclusive journal lease refuses a running owner but cannot fence independent remote writers. No command stops production services automatically.
+
+One-shot backup (for an externally orchestrated, approved offline maintenance window):
+
+`python -m scripts.backup_operations backup --vault /srv/rag-backups --key-file /secure/dr.key --staging /secure/staging --data /srv/rag-data --url http://qdrant:6333 --offline-confirmed`
+
+It uses a unique envelope name, creates the offline snapshot, publishes ciphertext and verifies the complete envelope again before returning success. A failed verification leaves evidence for inspection; never automatically delete it. Back up the original corpus/configuration separately. Do not blindly schedule this command: maintenance orchestration must drain ingestion, stop writers and prove quiescence before invoking it, and restart only after the backup is complete. A live journal owner causes a failure instead of a live backup.
+
+Monitor (safe to run independently, but prevent concurrent vault mutation):
+
+`python -m scripts.backup_operations monitor --vault /srv/rag-backups --key-file /secure/dr.key --staging /secure/staging --max-age-hours 24 --keep-min 3 --keep-days 30`
+
+Default example policy, not an approved production SLA: maximum checkpoint age 24 h, preserve at least 3 distinct authenticated manifests and all backups from the last 30 days. Identical manifests count once even when copied or re-encrypted. Names and mtimes are not trusted. Any corrupt, unexpected, future-dated, stale, insufficient or legacy-only vault is nonhealthy (exit 1); retention then holds every verified item. Healthy vaults classify older unprotected entries as review only, never delete or move files. Verify offsite copies, restore evidence, legal holds and key availability before any manual retention decision. Do not mix corpus or key generations; authenticated timestamps assume trusted clock and key holder. The new checkpoint_started_at records the beginning of a quiescent snapshot; legacy bundles use completion time and are held. Age is a proxy for the recoverable checkpoint, not guaranteed RPO, since originals/configuration and other storage may be absent. Full vault verification is I/O and staging intensive; do not assume it fits a production window.
+
+The example systemd monitor service/timer in deploy/recovery are inactive templates; they run only verification, not backup or retention deletion. Adapt paths, service account, permissions and alert routing; systemd journal plus nonzero exit codes provide machine-readable health, not automatic notification delivery. Only activate after operator approval and test a failure notification. Use an external maintenance scheduler for the one-shot backup after quiescence. Production scheduling is not configured by CI. Keep plaintext staging on encrypted storage, size it for the largest envelope, and inspect crash remnants.
+
+CI exercises encrypted restore to a separate Qdrant with exact point and query checks. The synthetic-recovery-metrics artifact is produced only after successful validation; it records backup time, restore time, restore-plus-validation time, bytes and checkpoint start/end. It is not application readiness or real RTO/RPO; actual staging drill must use production-like corpus, restored configuration, app startup, end-to-end queries, offsite transfer and cutover. No automatic deletion or cutover.

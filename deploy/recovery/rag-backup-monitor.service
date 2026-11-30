@@ -1,0 +1,17 @@
+# Example only. Adapt user, paths, and key custody before installation.
+[Unit]
+Description=Verify encrypted RAG backup vault (read-only retention advice)
+[Service]
+Type=oneshot
+User=rag-maintenance
+Group=rag-maintenance
+UMask=0077
+WorkingDirectory=/opt/rag-framework
+ExecStart=/opt/rag-maintenance/venv/bin/python -m scripts.backup_operations monitor --vault /srv/rag-backups --key-file /secure/dr.key --staging /secure/staging --max-age-hours 24 --keep-min 3 --keep-days 30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/srv/rag-backups /secure/dr.key
+ReadWritePaths=/secure/staging
+TimeoutStartSec=2h

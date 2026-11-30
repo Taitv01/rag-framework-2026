@@ -35,6 +35,7 @@ jobs:
       DR_SOURCE_URL: http://127.0.0.1:6333
       DR_TARGET_URL: http://127.0.0.1:6334
       RAG_DISABLE_DOTENV: "1"
+      DR_METRICS_PATH: recovery-metrics.json
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,4 +44,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev,api,qdrant,recovery]"
-      - run: python -m pytest -v -s tests/test_disaster_recovery.py tests/test_encrypted_backup.py
+      - run: python -m pytest -v -s tests/test_disaster_recovery.py tests/test_encrypted_backup.py tests/test_backup_operations.py
+      - name: Require verified recovery metrics
+        run: test -s recovery-metrics.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-recovery-metrics
+          path: recovery-metrics.json
+          if-no-files-found: warn

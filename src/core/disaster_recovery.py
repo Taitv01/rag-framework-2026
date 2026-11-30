@@ -201,6 +201,7 @@ def backup(source, destination, qdrant):
         with offline_lease(source):
             local_files = files_under(source)
             clean_state(source)
+            checkpoint_started_at = datetime.now(timezone.utc).isoformat()
             version, names = qdrant.topology()
             require(bool(names), "No collections to back up")
             records = []
@@ -217,6 +218,7 @@ def backup(source, destination, qdrant):
             clean_state(stage / "state")
             inventory = {p.relative_to(stage).as_posix(): digest(p) for p in files_under(stage)}
             manifest = {"schema": 1, "created_at": datetime.now(timezone.utc).isoformat(),
+                        "checkpoint_started_at": checkpoint_started_at,
                         "qdrant_version": version, "collections": records, "files": inventory}
             write_file(stage / "manifest.json", [json.dumps(manifest, sort_keys=True,
                                                              indent=2).encode()])

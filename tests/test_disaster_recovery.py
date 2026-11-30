@@ -91,10 +91,7 @@ def test_real_snapshot_recovery(tmp_path):
         started = monotonic()
         restore_encrypted(envelope, restored, target, key, staging)
         restore_seconds = monotonic() - started
-        print(json.dumps({"backup_seconds": round(backup_seconds, 3),
-                          "restore_seconds": round(restore_seconds, 3),
-                          "encrypted_bytes": envelope.stat().st_size,
-                          "checkpoint_created_at": manifest["created_at"]}))
+
         assert not list(staging.iterdir())
         assert len(manifest["collections"]) == 4
         for row in manifest["collections"]:
@@ -105,6 +102,20 @@ def test_real_snapshot_recovery(tmp_path):
             assert result["points"][0]["id"] == 1
             assert result["points"][0]["payload"]["content"] == "recovery " + name
         assert (restored / "manifest.json").read_bytes() == (data / "manifest.json").read_bytes()
+        # Only emit success metrics after actual retrieval and state validation.
+        metrics = {"schema": 1, "scope": "synthetic_two_node", "status": "verified",
+                   "backup_seconds": round(backup_seconds, 3),
+                   "restore_seconds": round(restore_seconds, 3),
+                   "restore_and_validation_seconds": round(monotonic() - started, 3),
+                   "encrypted_bytes": envelope.stat().st_size,
+                   "checkpoint_started_at": manifest["checkpoint_started_at"],
+                   "checkpoint_created_at": manifest["created_at"],
+                   "verified_collections": len(manifest["collections"])}
+        print(json.dumps(metrics))
+        report = os.getenv("DR_METRICS_PATH")
+        if report:
+            from pathlib import Path
+            Path(report).write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     finally:
         source.close()
         target.close()
