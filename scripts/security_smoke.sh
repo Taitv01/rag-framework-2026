@@ -16,12 +16,41 @@ export DEFAULT_EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 export ENABLE_DOCUMENT_CARDS=false ENABLE_RERANKING=false ENABLE_GRAPH=false ENABLE_CACHE=false
 mkdir -p data logs
 sudo chown 10001:10001 data logs
-trap 'docker compose down -v --remove-orphans' EXIT
+phase="compose config"
+cleanup() {
+  local status=$?
+  if [[ "$status" != 0 ]]; then
+    printf 'Smoke test failed at phase: %s (exit %s)\n' "$phase" "$status"
+    docker compose ps --all || true
+  fi
+  docker compose down -v --remove-orphans || true
+  exit "$status"
+}
+trap cleanup EXIT
 docker compose config --quiet
+phase="compose startup"
 docker compose up -d --no-build --wait --wait-timeout 600
-test "$(docker compose exec -T rag-api id -u)" = 10001
-test -z "$(docker compose port qdrant 6333 2>/dev/null || true)"
-test -z "$(docker compose port redis 6379 2>/dev/null || true)"
+phase="non-root UID"
+uid="$(docker compose exec -T rag-api id -u | tr -d '\r\n')"
+[[ "$uid" == 10001 ]] || { echo "Unexpected UID: $uid"; exit 1; }
+echo "Non-root UID passed"
+phase="port isolation"
+# Inspect actual published port bindings, not the formatting/exit code of compose port.
+for service in qdrant redis; do
+  cid="$(docker compose ps -q "$service")"
+  [[ -n "$cid" ]]
+  bindings="$(docker inspect --format '{{len .HostConfig.PortBindings}}' "$cid")"
+  [[ "$bindings" == 0 ]] || { echo "$service has published ports"; exit 1; }
+done
+cid="$(docker compose ps -q rag-api)"
+docker inspect --format '{{json .HostConfig.PortBindings}}' "$cid" | python -c '
+import json, sys
+ports = json.load(sys.stdin)
+assert set(ports) == {"8000/tcp"}, "Unexpected API ports"
+assert ports["8000/tcp"] == [{"HostIp": "127.0.0.1", "HostPort": "8000"}], "API not loopback-only"
+'
+echo "Port isolation passed"
+phase="API authentication and ingestion"
 python - <<'PY'
 import os
 import json
@@ -43,6 +72,7 @@ def check(path, expected, method="GET", key=None, data=None):
             status, body = response.status, response.read()
     except HTTPError as error:
         status, body = error.code, error.read()
+    print(f"{method} {path}: HTTP {status}, expected {expected}", flush=True)
     assert status == expected, (path, status, expected)
     return json.loads(body)
 
@@ -60,6 +90,7 @@ check("/query/multimodal/url", 403, "POST", reader,
 print("Docker production authentication, ingestion, retrieval and URL policy passed")
 PY
 # Query Qdrant without an API key from inside the app network.
+phase="Qdrant authentication"
 docker compose exec -T rag-api python - <<'PY'
 from urllib.request import urlopen
 from urllib.error import HTTPError

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM python:3.11-slim AS base
+FROM python:3.11-slim-trixie AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -24,13 +24,19 @@ ENV PATH="/opt/venv/bin:${PATH}"
 COPY requirements.txt ./
 RUN pip install --upgrade pip setuptools wheel \
     && pip install torch --index-url https://download.pytorch.org/whl/cpu \
-    && pip install -r requirements.txt
+    && pip install -r requirements.txt \
+    && pip check
 
 FROM base AS runtime
 
+# Patch the runtime OS and the base interpreter's packaging tools as well as
+# the venv. The headless API does not need X11/OpenGL/GLib GUI libraries.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 libgl1 \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
+    && /usr/local/bin/python -m pip install --no-cache-dir --upgrade \
+        "pip>=26.3" "setuptools>=78.1.1" "wheel>=0.46.2" \
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /opt/venv /opt/venv

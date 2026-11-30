@@ -8,8 +8,7 @@ def main():
     scanner, filename = sys.argv[1:]
     path = Path(filename)
     if not path.is_file():
-        print("Scanner report not available")
-        return
+        raise SystemExit("Scanner report not available")
     report = json.loads(path.read_text(encoding="utf-8"))
     if scanner == "gitleaks":
         findings = report or []
@@ -21,6 +20,29 @@ def main():
         for item in findings:
             print(json.dumps({key: item.get(key) for key in
                               ("test_id", "filename", "line_number", "issue_severity", "issue_confidence")}))
+    elif scanner == "pip-audit":
+        findings = []
+        skipped = []
+        for dep in report.get("dependencies", []):
+            if dep.get("skip_reason"):
+                skipped.append(dep["name"])
+            for vuln in dep.get("vulns", []):
+                row = {"package": dep["name"], "version": dep["version"],
+                       "id": vuln["id"], "fixed": vuln.get("fix_versions", [])}
+                findings.append(row)
+                print(json.dumps(row))
+        print(f"pip-audit: {len(findings)} findings; unaudited packages: {skipped}")
+        if skipped:
+            raise SystemExit("Unaudited runtime packages")
+    elif scanner == "trivy":
+        findings = []
+        for target in report.get("Results", []):
+            for vuln in target.get("Vulnerabilities") or []:
+                row = {key: vuln.get(key) for key in ("PkgName", "InstalledVersion",
+                       "VulnerabilityID", "Severity", "FixedVersion", "Status")}
+                findings.append(row)
+                print(json.dumps(row))
+        print(f"trivy: {len({v['VulnerabilityID'] for v in findings})} distinct vulnerability IDs")
     else:
         raise ValueError("Unknown scanner")
     print(f"{scanner}: {len(findings)} findings")

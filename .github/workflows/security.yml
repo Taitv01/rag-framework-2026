@@ -96,14 +96,24 @@ jobs:
         run: |
           docker run --rm --entrypoint python ultimate-rag:local -m pip freeze --all > runtime-requirements.txt
           pip install "pip-audit==2.9.0"
-          pip-audit --no-deps --disable-pip -r runtime-requirements.txt -f json -o pip-audit.json
+          # Preserve exact inventory. Query the upstream public torch version for
+          # advisories because PyPI does not publish the CPU-specific +cpu wheel.
+          # This supplements, rather than certifies, that wheel's provenance.
+          sed -E 's/^(torch==[0-9.]+)\+cpu$/\1/' runtime-requirements.txt > audit-requirements.txt
+          status=0
+          pip-audit --no-deps --disable-pip -r audit-requirements.txt -f json -o pip-audit.json || status=$?
+          python scripts/security_scan_summary.py pip-audit pip-audit.json
+          exit "$status"
       - name: Trivy image HIGH and CRITICAL vulnerabilities
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           docker save ultimate-rag:local -o "$RUNNER_TEMP/rag-image.tar"
+          status=0
           docker run --rm -v "$RUNNER_TEMP:/scan" aquasec/trivy:0.76.1 image \
             --input /scan/rag-image.tar --scanners vuln --severity HIGH,CRITICAL \
-            --exit-code 1 --format json --output /scan/trivy.json --timeout 15m
+            --exit-code 1 --format json --output /scan/trivy.json --timeout 15m || status=$?
+          python scripts/security_scan_summary.py trivy "$RUNNER_TEMP/trivy.json"
+          exit "$status"
       - name: Docker Compose production smoke test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash scripts/security_smoke.sh
@@ -111,7 +121,9 @@ jobs:
         if: always()
         run: |
           mkdir -p security-reports
-          cp runtime-requirements.txt pip-audit.json "$RUNNER_TEMP/trivy.json" security-reports/ 2>/dev/null || true
+          for report in runtime-requirements.txt audit-requirements.txt pip-audit.json "$RUNNER_TEMP/trivy.json"; do
+            if [[ -f "$report" ]]; then cp "$report" security-reports/; fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
