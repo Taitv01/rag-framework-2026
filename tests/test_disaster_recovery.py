@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+from time import monotonic
 
 import pytest
 
@@ -105,10 +106,23 @@ def test_real_snapshot_recovery(tmp_path):
             source.result("PUT", f"/collections/{name}/points", params={"wait": "true"},
                           json={"points": [{"id": 1, "vector": [1, 0, 0],
                                             "payload": {"content": "recovery " + name}}]})
-        data, bundle, restored = [tmp_path / n for n in ("data", "bundle", "restored")]
+        from src.core.encrypted_backup import backup_encrypted, restore_encrypted
+        data, envelope, restored, staging = [
+            tmp_path / n for n in ("data", "backup.enc", "restored", "staging")]
         state(data)
-        manifest = backup(data, bundle, source)
-        restore(bundle, restored, target)
+        staging.mkdir(mode=0o700)
+        key = os.urandom(32)
+        started = monotonic()
+        manifest = backup_encrypted(data, envelope, source, key, staging)
+        backup_seconds = monotonic() - started
+        started = monotonic()
+        restore_encrypted(envelope, restored, target, key, staging)
+        restore_seconds = monotonic() - started
+        print(json.dumps({"backup_seconds": round(backup_seconds, 3),
+                          "restore_seconds": round(restore_seconds, 3),
+                          "encrypted_bytes": envelope.stat().st_size,
+                          "checkpoint_created_at": manifest["created_at"]}))
+        assert not list(staging.iterdir())
         assert len(manifest["collections"]) == 4
         for row in manifest["collections"]:
             name = row["name"]

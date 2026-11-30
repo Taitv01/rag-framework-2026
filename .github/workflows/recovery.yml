@@ -42,5 +42,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev,api,qdrant]"
-      - run: python -m pytest -v tests/test_disaster_recovery.py
+      - run: pip install -e ".[dev,api,qdrant,recovery]"
+      - run: python -m pytest -v -s tests/test_disaster_recovery.py tests/test_encrypted_backup.py

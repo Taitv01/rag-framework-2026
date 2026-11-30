@@ -15,3 +15,17 @@ CI uses synthetic records across four collections, verifies snapshot restore and
 
 ## First CI acceptance
 Commit 55b3064, run 46373204926: all seven tests passed in 6.32 seconds (including the real two-node snapshot and query verification test across four collections). Standard CI 353 passed, one integration skip covered by this separate run. Synthetic dataset only, not a production restore, no operational RTO/RPO established.
+
+## 1.1 — authenticated encrypted backup (draft)
+Install the maintenance CLI with `pip install -e ".[recovery]"` on a trusted POSIX maintenance host. The runtime API image is unchanged. AES-256-GCM authenticates the entire archive including manifest; HKDF-SHA256 derives a new key for each random salt and nonce. A 16-byte tag must verify before parsing the decrypted tar or contacting the restore server. Strict regular-file archive extraction, path and duplicate checks, size limits (32 GiB plaintext archive), SHA-256 bundle validation, new destination only. No custom cipher. The symmetric key is not a digital signature or protection against a compromised key holder.
+
+Create a fresh 32-byte random key on a trusted host with `(umask 077; set -C; openssl rand 32 > /secure/dr.key)`. Store separately from backups, escrow in a controlled secret manager, never commit it or print it. Key loss makes restoration impossible. Use an existing owner-only staging directory on encrypted storage with sufficient space for snapshot bundle, temporary tar and decrypted files; ordinary deletion is NOT secure erasure, and a crash may leave plaintext staging files. Inspect and clean them manually. Keep staging outside both the input data and output paths. Protect output directories from other users; authenticated encryption does not prevent backup deletion or replay.
+
+Examples (same offline procedure and Qdrant restrictions as 1.0):
+
+- `python -m scripts.encrypted_backup backup --data /absolute/data --envelope /backup/checkpoint-001.enc --key-file /secure/dr.key --staging /secure/staging --url http://qdrant:6333 --offline-confirmed`
+- `python -m scripts.encrypted_backup verify --envelope /backup/checkpoint-001.enc --key-file /secure/dr.key --staging /secure/staging`
+- `python -m scripts.encrypted_backup restore --envelope /backup/checkpoint-001.enc --data /absolute/new-data --key-file /secure/dr.key --staging /secure/staging --url http://new-qdrant:6333 --offline-confirmed`
+- Existing plaintext bundle: use `seal --bundle /absolute/old-bundle` or explicit `unseal --bundle /absolute/new-bundle` with the same envelope, key and staging options. Do not treat plaintext staging as encrypted; use encrypted volume, restrict permissions and independently verify after transfer.
+
+Dedicated drill now exercises encrypted snapshot backup, authenticated restore into a fresh server and retrieval, records elapsed backup/restore seconds, envelope bytes and checkpoint timestamp; timings are synthetic, not production RTO/RPO. Standard tests cover incorrect key, modification of header/ciphertext/tag, truncation, path traversal, non-overwrite and key permissions. No automated deletion, backup schedule, offsite upload, automatic failover or production cutover configured. Before enabling a real schedule, choose backup frequency/retention, staging volume, key custody and a staging recovery drill. Never delete the last independently verified backup. No production data used in CI.
