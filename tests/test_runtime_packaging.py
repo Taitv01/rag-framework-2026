@@ -1,4 +1,4 @@
-from scripts.check_runtime_packaging import validate
+from scripts.check_runtime_packaging import sbom_references, validate
 
 
 def test_current_setuptools_installations(tmp_path):
@@ -20,3 +20,14 @@ def test_stale_setuptools_detected_even_if_active_version_is_new(tmp_path):
     records, failures = validate([root])
     assert len(records) == 3
     assert {row["version"] for row in failures} == {"65.5.0", "70.3.0"}
+
+
+def test_sbom_reference_is_reported_but_not_treated_as_installed_copy(tmp_path):
+    root = tmp_path / "venv"
+    (root / "setuptools-84.2.1.dist-info").mkdir(parents=True)
+    sbom = root / "dependency.cdx.json"
+    sbom.write_text('{"components":[{"name":"setuptools","version":"70.3.0"},'
+                    '{"name":"other","version":"1"}]}', encoding="utf-8")
+    _, failures = validate([root])
+    assert failures == []
+    assert sbom_references([root]) == [{"path": str(sbom), "version": "70.3.0"}]

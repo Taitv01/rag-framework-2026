@@ -452,3 +452,6 @@ logging.basicConfig(level=logging.DEBUG)
 # Enable verbose mode
 rag = NaiveRAG(verbose=True)
 ```
+
+### Read-only API root filesystem
+The production API uses a read-only container root, writable data/log/model-cache mounts, and a 512 MiB `/tmp` tmpfs (noexec/nosuid/nodev). Size temporary storage for concurrent uploads; this is a memory-backed budget, not a new per-request limit. Custom plugins that require writable application source or executable temporary files are not supported by this hardened configuration. Rebuild the image to change code/dependencies.

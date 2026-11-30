@@ -43,6 +43,19 @@ assert os.access("/app/data", os.W_OK), "Data directory is not writable"
 assert os.access("/app/logs", os.W_OK), "Log directory is not writable"
 '
 echo "Runtime file permissions passed"
+phase="read-only root filesystem"
+cid="$(docker compose ps -q rag-api)"
+[[ "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$cid")" == true ]]
+docker compose exec -T rag-api python -c '
+import tempfile
+from pathlib import Path
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / "probe"
+    path.write_text("ok")
+    assert path.read_text() == "ok"
+assert not Path("/app/src").stat().st_mode & 0o002
+'
+echo "Read-only root filesystem passed"
 phase="port isolation"
 # Inspect actual published port bindings, not the formatting/exit code of compose port.
 for service in qdrant redis; do
@@ -110,4 +123,24 @@ except HTTPError as error:
 else:
     raise AssertionError("Qdrant accepted unauthenticated access")
 print("Qdrant authentication passed")
+PY
+
+# Restart the API (not the Qdrant volume) and verify indexed data survives.
+# This is a service restart check, not a full disaster recovery drill.
+phase="API restart persistence"
+docker compose restart rag-api
+docker compose up -d --no-build --wait --wait-timeout 600
+python - <<'PY'
+import os
+import json
+from urllib.request import Request, urlopen
+
+request = Request("http://127.0.0.1:8000/search?query=turtle%20lake",
+                  headers={"X-API-Key": os.environ["API_READ_KEYS"]},
+                  method="POST")
+with urlopen(request, timeout=120) as response:
+    assert response.status == 200
+    result = json.load(response)
+assert any("turtle lives in a lake" in row["content"] for row in result["results"])
+print("API restart persistence passed")
 PY

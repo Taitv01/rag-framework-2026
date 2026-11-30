@@ -10,6 +10,9 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777,size=536870912
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
@@ -55,7 +58,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:7860,http://localhost:8000}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       HF_HOME: /app/.cache/huggingface
+      XDG_CACHE_HOME: /app/.cache/huggingface/xdg
       TRANSFORMERS_CACHE: /app/.cache/huggingface
+      TMPDIR: /tmp
     ports:
       - "127.0.0.1:${RAG_API_PORT:-8000}:8000"
     volumes:
