@@ -57,3 +57,6 @@ CI exercises encrypted restore to a separate Qdrant with exact point and query c
 
 ## 1.2 CI acceptance (8abd58e)
 Dedicated recovery run 46390914154: 26 passed in 5.94 s, backup .125 s, restore 5.093 s, restore plus validation 5.110 s, four collections, archive 286788 bytes. Standard matrix tests passed (377 passed, one dedicated integration skip on Python 3.12), but lint failed F401 unused Path import in backup_operations.py; remove it. No production SLA or automatic scheduling/deletion.
+
+## Recovery 1.2 follow-up (625f033)
+Standard CI passed (386 passed, one integration skip), lint fixed; separate 26/26 recovery drill passed in 5.42 s, synthetic backup .080 s / restore 4.741 s / restore plus validation 4.755 s. Production SLA and schedule remain unset.

@@ -30,6 +30,7 @@ jobs:
     env:
       RAG_DISABLE_DOTENV: "1"
       RAG_BM25_ENGINE: legacy
+      RAG_DOCUMENT_EMBEDDING_CACHE: "off"
       HF_HOME: ${{ github.workspace }}/.cache/huggingface
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +74,8 @@ jobs:
           python scripts/eval.py compare retrieval-ci.json retrieval-postings.json --gate
       - name: Synthetic BM25 component benchmark
         run: python -m scripts.benchmark_sparse_bm25 --out bm25-ab.json
+      - name: Real BGE-M3 document embedding cache A/B
+        run: python -m scripts.benchmark_embedding_cache --out embedding-cache-ab.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -82,3 +85,4 @@ jobs:
             retrieval-transaction.json
             retrieval-postings.json
             bm25-ab.json
+            embedding-cache-ab.json

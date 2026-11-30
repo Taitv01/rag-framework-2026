@@ -46,3 +46,6 @@ Standard CI 369 passed / one integration skip covered by separate recovery workf
 
 ## 8abd58e verification
 Recovery 26/26 passed; all standard Python test jobs passed (377 passed/one integration skip on 3.12); lint failed F401 unused Path in backup_operations.py, corrected in next commit. Quality gates passed (journal off/on P50 172/170 ms, P95 191/192 ms, recall .979). Both pip-audit scopes clean; Trivy 53 HIGH pairs/13 Debian CVEs and Gitleaks history three unchanged; current files zero. Recovery 1.2 functional acceptance only. Retrieval 2.0 phase 1 is opt-in exact postings BM25 and token reuse; no production promotion, unchanged scanner policy.
+
+## 625f033 verification
+CI 386 passed/one integration skip, lint green, recovery 26/26, all quality gates passed. Postings phase 1 source-level parity on all 87 cases and synthetic exact score/top10 parity on 80 queries. Both runtime pip-audit scopes clean, smoke/restart passed; Trivy 53 HIGH pairs/13 CVEs and 3 historical Gitleaks findings remain. Phase 2 adds opt-in local bounded document embedding cache with real component benchmark; no scanner waiver or default promotion.
