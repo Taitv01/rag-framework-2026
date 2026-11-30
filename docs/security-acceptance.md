@@ -55,3 +55,6 @@ CI 394 passed/one integration skip, recovery 26/26 passed, all quality gates and
 
 ## 41732ed verification
 CI 401 passed/one integration skip; recovery 26/26 passed; all quality gates and compact score/top10 parity, document cache A/B passed. Both pip-audit scopes clean; Trivy 53 HIGH pairs/13 Debian CVEs and three historical Gitleaks findings unchanged, current tree zero. Phase 4 adds opt-in deterministic candidate planning and aggregate/tag quality evaluation. Existing security gates unchanged; no promotion or merge.
+
+## 2c126d9 verification
+CI 414 passed/one integration skip; recovery 26/26 passed; quality and adaptive gates passed (87 cases, no case metric losses, NDCG .973382->.974088, P50 174.35/175.06ms, P95 196.776/195.45ms). All candidate flags remain opt-in. Both pip-audit scopes clean, 53 HIGH Debian pairs/13 CVEs and 3 historical Gitleaks findings unchanged. Phase 5 adds isolated synthetic server load matrix, combined real-model golden set and concurrent rollback regression; no scanner waiver or deployment.

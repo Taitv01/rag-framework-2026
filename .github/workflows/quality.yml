@@ -93,6 +93,18 @@ jobs:
         run: |
           python -m scripts.compare_adaptive_hybrid retrieval-ci.json retrieval-adaptive.json --out adaptive-hybrid-ab.json
           python scripts/eval.py compare retrieval-ci.json retrieval-adaptive.json --gate
+      - name: Combined retrieval candidate (compact, adaptive and document cache)
+        env:
+          RAG_BM25_ENGINE: compact
+          RAG_ADAPTIVE_HYBRID: "on"
+          RAG_DOCUMENT_EMBEDDING_CACHE: "on"
+        run: >-
+          python scripts/eval.py retrieval --configs hybrid --device cpu
+          --vector-store qdrant --out retrieval-combined.json
+      - name: Combined quality gate
+        run: |
+          python -m scripts.compare_adaptive_hybrid retrieval-ci.json retrieval-combined.json --out combined-hybrid-ab.json
+          python scripts/eval.py compare retrieval-ci.json retrieval-combined.json --gate
       - name: Compact BM25 refresh and isolated RSS benchmark
         run: python -m scripts.benchmark_compact_bm25 --out compact-bm25-ab.json
       - name: Synthetic BM25 component benchmark
@@ -113,3 +125,5 @@ jobs:
             compact-bm25-ab.json
             retrieval-adaptive.json
             adaptive-hybrid-ab.json
+            retrieval-combined.json
+            combined-hybrid-ab.json
