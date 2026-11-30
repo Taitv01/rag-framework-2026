@@ -25,6 +25,7 @@ Usage:
 
 import hashlib
 import logging
+import os
 import re
 import unicodedata
 from typing import List, Optional, Dict, Any, Tuple
@@ -132,6 +133,7 @@ class RetrieverManager:
         use_reranking: bool = False,
         reranker=None,
         reranker_model: Optional[str] = None,
+        previous_token_cache=None,
     ):
         """
         Initialize retriever manager.
@@ -161,8 +163,14 @@ class RetrieverManager:
         # Initialize BM25 for hybrid search
         self._bm25 = None
         self._bm25_folded = None
+        self._bm25_token_cache = {}
+        self._bm25_token_stats = {"hits": 0, "misses": 0}
+        # Opt-in candidate until measured acceptance; legacy remains default.
+        self._bm25_engine = os.getenv("RAG_BM25_ENGINE", "legacy").strip().lower()
+        if self._bm25_engine not in ("legacy", "postings"):
+            raise ValueError("RAG_BM25_ENGINE must be legacy or postings")
         if use_hybrid and documents:
-            self._init_bm25(documents)
+            self._init_bm25(documents, previous_token_cache)
 
         # Initialize re-ranker (loading a cross-encoder takes seconds and GBs: reuse one)
         self._reranker = reranker
@@ -206,23 +214,30 @@ class RetrieverManager:
             return self._bm25_folded.get_scores(self._tokenize_folded(query))
         return self._bm25.get_scores(self._tokenize_for_bm25(query))
 
-    def _init_bm25(self, documents: List[Document]):
+    def _init_bm25(self, documents: List[Document], previous_token_cache=None):
         """Initialize BM25 retriever with Vietnamese-aware tokenization."""
         try:
             from rank_bm25 import BM25Okapi
 
-            # Tokenize documents with Vietnamese support
-            tokenized_docs = [
-                self._tokenize_for_bm25(doc.page_content)
-                for doc in documents
-            ]
+            if self._bm25_engine == "postings":
+                from src.core.sparse_bm25 import PostingsBM25, tokenize_corpus
 
-            self._bm25 = BM25Okapi(tokenized_docs)
-            self._bm25_docs = documents
-            # Second index without diacritics, for queries typed without them.
-            self._bm25_folded = BM25Okapi([
-                self._tokenize_folded(doc.page_content) for doc in documents
-            ])
+                primary, folded, cache, stats = tokenize_corpus(
+                    documents, self._tokenize_for_bm25, self._tokenize_folded,
+                    previous_token_cache)
+                # Build both before publishing. A tokenless corpus has no lexical
+                # relevance; leave its corresponding index disabled.
+                bm25 = PostingsBM25(primary) if any(primary) else None
+                bm25_folded = PostingsBM25(folded) if any(folded) else None
+                self._bm25_token_cache = cache
+                self._bm25_token_stats = stats
+            else:
+                primary = [self._tokenize_for_bm25(doc.page_content) for doc in documents]
+                folded = [self._tokenize_folded(doc.page_content) for doc in documents]
+                bm25 = BM25Okapi(primary) if any(primary) else None
+                bm25_folded = BM25Okapi(folded) if any(folded) else None
+            self._bm25, self._bm25_folded = bm25, bm25_folded
+            self._bm25_docs = list(documents)
             logger.info(f"BM25 initialized with {len(documents)} documents")
         except ImportError:
             logger.warning("rank-bm25 not installed. Hybrid search disabled.")
@@ -346,8 +361,8 @@ class RetrieverManager:
             List of relevant Document objects
         """
         k = k or self.config.k
-        bm25_weight = bm25_weight or self.config.bm25_weight
-        vector_weight = vector_weight or self.config.vector_weight
+        bm25_weight = self.config.bm25_weight if bm25_weight is None else bm25_weight
+        vector_weight = self.config.vector_weight if vector_weight is None else vector_weight
 
         if not self._bm25:
             print("Warning: BM25 not initialized. Falling back to vector search.")

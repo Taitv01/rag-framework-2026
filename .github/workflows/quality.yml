@@ -26,9 +26,10 @@ concurrency:
 jobs:
   retrieval:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       RAG_DISABLE_DOTENV: "1"
+      RAG_BM25_ENGINE: legacy
       HF_HOME: ${{ github.workspace }}/.cache/huggingface
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +61,18 @@ jobs:
         run: >-
           python scripts/eval.py compare evals/fairy_tales/baselines/retrieval_ci.json
           retrieval-ci.json --gate
+      - name: Retrieval 2.0 candidate (same model, corpus and runner)
+        env:
+          RAG_BM25_ENGINE: postings
+        run: >-
+          python scripts/eval.py retrieval --configs hybrid --device cpu
+          --vector-store qdrant --out retrieval-postings.json
+      - name: Candidate parity and quality gate
+        run: |
+          python -m scripts.compare_retrieval_parity retrieval-ci.json retrieval-postings.json
+          python scripts/eval.py compare retrieval-ci.json retrieval-postings.json --gate
+      - name: Synthetic BM25 component benchmark
+        run: python -m scripts.benchmark_sparse_bm25 --out bm25-ab.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -67,3 +80,5 @@ jobs:
           path: |
             retrieval-ci.json
             retrieval-transaction.json
+            retrieval-postings.json
+            bm25-ab.json

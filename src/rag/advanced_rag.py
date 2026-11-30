@@ -1119,6 +1119,7 @@ Trả lời bằng ID các tài liệu hữu ích, cách nhau bởi dấu phẩy
             use_reranking=self.use_reranking,
             reranker=self._shared_reranker,
             reranker_model=self._shared_reranker_model,
+            previous_token_cache=getattr(self._retriever, "_bm25_token_cache", None),
         )
 
     def add_texts(

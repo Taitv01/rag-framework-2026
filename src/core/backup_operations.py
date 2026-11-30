@@ -10,7 +10,6 @@ import math
 import os
 import stat
 from datetime import datetime, timezone
-from pathlib import Path
 
 from src.core.disaster_recovery import require
 from src.core.encrypted_backup import canonical, disjoint, verify_encrypted
