@@ -72,6 +72,18 @@ jobs:
         run: |
           python -m scripts.compare_retrieval_parity retrieval-ci.json retrieval-postings.json
           python scripts/eval.py compare retrieval-ci.json retrieval-postings.json --gate
+      - name: Compact BM25 candidate (same corpus, model and runner)
+        env:
+          RAG_BM25_ENGINE: compact
+        run: >-
+          python scripts/eval.py retrieval --configs hybrid --device cpu
+          --vector-store qdrant --out retrieval-compact.json
+      - name: Compact candidate parity and quality gate
+        run: |
+          python -m scripts.compare_retrieval_parity retrieval-ci.json retrieval-compact.json
+          python scripts/eval.py compare retrieval-ci.json retrieval-compact.json --gate
+      - name: Compact BM25 refresh and isolated RSS benchmark
+        run: python -m scripts.benchmark_compact_bm25 --out compact-bm25-ab.json
       - name: Synthetic BM25 component benchmark
         run: python -m scripts.benchmark_sparse_bm25 --out bm25-ab.json
       - name: Real BGE-M3 document embedding cache A/B
@@ -86,3 +98,5 @@ jobs:
             retrieval-postings.json
             bm25-ab.json
             embedding-cache-ab.json
+            retrieval-compact.json
+            compact-bm25-ab.json

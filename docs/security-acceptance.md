@@ -49,3 +49,6 @@ Recovery 26/26 passed; all standard Python test jobs passed (377 passed/one inte
 
 ## 625f033 verification
 CI 386 passed/one integration skip, lint green, recovery 26/26, all quality gates passed. Postings phase 1 source-level parity on all 87 cases and synthetic exact score/top10 parity on 80 queries. Both runtime pip-audit scopes clean, smoke/restart passed; Trivy 53 HIGH pairs/13 CVEs and 3 historical Gitleaks findings remain. Phase 2 adds opt-in local bounded document embedding cache with real component benchmark; no scanner waiver or default promotion.
+
+## 94bd629 verification
+CI 394 passed/one integration skip, recovery 26/26 passed, all quality gates and real document embedding cache A/B passed. Both pip-audit scopes clean, Trivy 53 HIGH pairs/13 distinct Debian CVEs, three historical Gitleaks findings unchanged (tree zero). Phase 3 compact BM25 is opt-in, preserves score semantics and adds isolated RSS/refresh benchmark; no production default changes or security waiver.
