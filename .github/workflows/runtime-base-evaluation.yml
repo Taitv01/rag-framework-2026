@@ -2,14 +2,9 @@ name: Runtime base evaluation
 
 # Experimental comparison only. This does not change the production base or
 # supersede the original image and history security acceptance gates.
+# Bookworm was rejected after measured comparison (97 findings vs 54).
+# Retain an explicit diagnostic workflow, not a recurring PR test.
 on:
-  pull_request:
-    paths:
-      - Dockerfile
-      - requirements.txt
-      - scripts/security_rootfs_scan.sh
-      - scripts/security_smoke.sh
-      - .github/workflows/runtime-base-evaluation.yml
   workflow_dispatch:
 
 permissions:
@@ -43,13 +38,29 @@ jobs:
       - name: Audit candidate Python inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          docker run --rm --entrypoint python ultimate-rag:local -m pip freeze --all > candidate-requirements.txt
-          sed -E 's/^(torch==[0-9.]+)\+cpu$/\1/' candidate-requirements.txt > candidate-audit-requirements.txt
+          docker run --rm -i --entrypoint /opt/venv/bin/python ultimate-rag:local - \
+            < scripts/runtime_inventory.py > candidate-requirements.txt
+          docker run --rm -i --entrypoint /usr/local/bin/python ultimate-rag:local - \
+            < scripts/runtime_inventory.py > candidate-base-requirements.txt
           pip install "pip-audit==2.9.0"
-          status=0
-          pip-audit --no-deps --disable-pip -r candidate-audit-requirements.txt -f json -o candidate-pip-audit.json || status=$?
-          python scripts/security_scan_summary.py pip-audit candidate-pip-audit.json
-          exit "$status"
+          # Preserve both inventories; query upstream torch version for advisories.
+          # This does not certify the specific CPU wheel's provenance.
+          sed -E 's/^(torch==[0-9.]+)\+cpu$/\1/' candidate-requirements.txt > candidate-audit-requirements.txt
+          failed=0
+          for scope in venv base; do
+            if [[ "$scope" == venv ]]; then
+              inventory="candidate-audit-requirements.txt"
+              report="candidate-pip-audit.json"
+            else
+              inventory="candidate-base-requirements.txt"
+              report="candidate-base-pip-audit.json"
+            fi
+            status=0
+            pip-audit --no-deps --disable-pip -r "$inventory" -f json -o "$report" || status=$?
+            python scripts/security_scan_summary.py pip-audit "$report" || status=1
+            if [[ "$status" != 0 ]]; then failed=1; fi
+          done
+          exit "$failed"
       - name: Trivy candidate image
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

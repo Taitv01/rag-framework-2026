@@ -56,6 +56,14 @@ with tempfile.TemporaryDirectory() as directory:
 assert not Path("/app/src").stat().st_mode & 0o002
 '
 echo "Read-only root filesystem passed"
+phase="no runtime package installer"
+for interpreter in /usr/local/bin/python /opt/venv/bin/python; do
+  docker compose exec -T rag-api "$interpreter" -c '
+from importlib.util import find_spec
+assert find_spec("pip") is None, "Build-time installer remains importable"
+'
+done
+echo "No runtime package installer passed"
 phase="port isolation"
 # Inspect actual published port bindings, not the formatting/exit code of compose port.
 for service in qdrant redis; do

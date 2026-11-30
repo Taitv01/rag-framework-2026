@@ -26,7 +26,8 @@ COPY requirements.txt ./
 RUN pip install --upgrade "pip>=26.3" "setuptools>=78.1.1" "wheel>=0.46.2" \
     && pip install torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install -r requirements.txt \
-    && pip check
+    && pip check \
+    && python -m pip uninstall -y pip
 
 FROM base AS runtime
 
@@ -40,8 +41,11 @@ RUN apt-get update \
         "pip>=26.3" "setuptools>=78.1.1" "wheel>=0.46.2" \
     && rm -f /usr/local/lib/python3.11/ensurepip/_bundled/*.whl \
     && /usr/local/bin/python -m pip check \
+    && /usr/local/bin/python -m pip uninstall -y pip \
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser
 
+# Pip is a build-time tool only. Remove the complete installed package in
+# both environments (including its vendor BOM), not individual SBOM records.
 COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:${PATH}"
 

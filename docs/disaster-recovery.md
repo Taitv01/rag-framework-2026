@@ -12,3 +12,6 @@ Scope: dedicated standalone Qdrant, all collections on that instance (including 
 6. Re-run the dedicated two-node CI drill and record elapsed backup/restore, data size, query results and timestamps in a real staging drill before setting RTO/RPO. No RTO/RPO SLA yet.
 
 CI uses synthetic records across four collections, verifies snapshot restore and vector queries, checksum corruption and guardrails. No production corpus is uploaded. This is a first implementation, not a full disaster recovery certification. Exact vector bitwise equality, full application startup against restored graph/cards, encryption/authenticity, external corpus and scheduled retention are future work. POSIX lease is local only; there is no distributed lock. A partial remote restore is not rolled back automatically. Snapshot files and backup payloads contain confidential data. Restrict local ownership and access. See https://qdrant.tech/documentation/snapshots/ and https://api.qdrant.tech/api-reference/snapshots/recover-from-uploaded-snapshot .
+
+## First CI acceptance
+Commit 55b3064, run 46373204926: all seven tests passed in 6.32 seconds (including the real two-node snapshot and query verification test across four collections). Standard CI 353 passed, one integration skip covered by this separate run. Synthetic dataset only, not a production restore, no operational RTO/RPO established.

@@ -101,16 +101,29 @@ jobs:
       - name: Audit resolved runtime Python dependencies
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          docker run --rm --entrypoint python ultimate-rag:local -m pip freeze --all > runtime-requirements.txt
+          docker run --rm -i --entrypoint /opt/venv/bin/python ultimate-rag:local - \
+            < scripts/runtime_inventory.py > runtime-requirements.txt
+          docker run --rm -i --entrypoint /usr/local/bin/python ultimate-rag:local - \
+            < scripts/runtime_inventory.py > runtime-base-requirements.txt
           pip install "pip-audit==2.9.0"
-          # Preserve exact inventory. Query the upstream public torch version for
-          # advisories because PyPI does not publish the CPU-specific +cpu wheel.
-          # This supplements, rather than certifies, that wheel's provenance.
-          sed -E 's/^(torch==[0-9.]+)\+cpu$/\1/' runtime-requirements.txt > audit-requirements.txt
-          status=0
-          pip-audit --no-deps --disable-pip -r audit-requirements.txt -f json -o pip-audit.json || status=$?
-          python scripts/security_scan_summary.py pip-audit pip-audit.json
-          exit "$status"
+          # Preserve both inventories; query upstream torch version for advisories.
+          # This does not certify the specific CPU wheel's provenance.
+          sed -E 's/^(torch==[0-9.]+)\+cpu$/\1/' runtime-requirements.txt > runtime-audit-requirements.txt
+          failed=0
+          for scope in venv base; do
+            if [[ "$scope" == venv ]]; then
+              inventory="runtime-audit-requirements.txt"
+              report="runtime-pip-audit.json"
+            else
+              inventory="runtime-base-requirements.txt"
+              report="runtime-base-pip-audit.json"
+            fi
+            status=0
+            pip-audit --no-deps --disable-pip -r "$inventory" -f json -o "$report" || status=$?
+            python scripts/security_scan_summary.py pip-audit "$report" || status=1
+            if [[ "$status" != 0 ]]; then failed=1; fi
+          done
+          exit "$failed"
       - name: Trivy image HIGH and CRITICAL vulnerabilities
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
@@ -133,7 +146,7 @@ jobs:
         if: always()
         run: |
           mkdir -p security-reports
-          for report in runtime-requirements.txt audit-requirements.txt pip-audit.json runtime-packaging.json "$RUNNER_TEMP/trivy.json" "$RUNNER_TEMP/trivy-rootfs.json"; do
+          for report in runtime-requirements.txt runtime-base-requirements.txt runtime-audit-requirements.txt runtime-pip-audit.json runtime-base-pip-audit.json runtime-packaging.json "$RUNNER_TEMP/trivy.json" "$RUNNER_TEMP/trivy-rootfs.json"; do
             if [[ -f "$report" ]]; then cp "$report" security-reports/; fi
           done
       - uses: actions/upload-artifact@v4
