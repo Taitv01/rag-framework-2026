@@ -3,6 +3,8 @@ name: Knowledge Library catalog acceptance
 on:
   pull_request:
     paths:
+      - "scripts/benchmark_knowledge_catalog.py"
+      - "tests/test_knowledge_catalog_scale.py"
       - "src/core/knowledge_catalog.py"
       - "tests/test_knowledge_catalog.py"
       - "src/core/index_outbox.py"
@@ -49,4 +51,32 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev,api,qdrant,monitoring]"
-      - run: python -m pytest -v tests/test_knowledge_catalog.py tests/test_index_outbox.py tests/test_knowledge_rag_sink.py tests/test_knowledge_ingestion.py tests/test_knowledge_recovery.py
+      - run: python -m pytest -v tests/test_knowledge_catalog.py tests/test_index_outbox.py tests/test_knowledge_rag_sink.py tests/test_knowledge_ingestion.py tests/test_knowledge_recovery.py tests/test_knowledge_catalog_scale.py
+
+  catalog-scale:
+    needs: catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        documents: [10000, 50000, 100000]
+    env:
+      RAG_DISABLE_DOTENV: "1"
+      RAG_LOAD_TEST_ISOLATED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - name: Synthetic catalog and outbox scale
+        run: python -m scripts.benchmark_knowledge_catalog --documents ${{ matrix.documents }} --workers 8 --out knowledge-scale.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: knowledge-catalog-scale-${{ matrix.documents }}
+          path: knowledge-scale.json
+          if-no-files-found: warn
