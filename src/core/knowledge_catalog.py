@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 
 MAX_CONTENT_BYTES = 32 * 1024 * 1024
@@ -40,6 +41,12 @@ class KnowledgeCatalog:
                 );
                 CREATE INDEX IF NOT EXISTS versions_category ON versions(category);
             """)
+            # A stable identity survives moving the catalog directory.
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS catalog_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO catalog_settings VALUES ('catalog_id', ?)", (uuid.uuid4().hex,))
+            self.catalog_id = db.execute("SELECT value FROM catalog_settings WHERE name='catalog_id'").fetchone()[0]
+            db.commit()
             # Migrate existing catalogs once; enqueue their current desired state.
             db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='index_outbox'").fetchone():
@@ -185,6 +192,38 @@ class KnowledgeCatalog:
     def pending_index_count(self):
         with self._db() as db:
             return db.execute("SELECT COUNT(*) FROM index_outbox").fetchone()[0]
+
+    def bind_index_target(self, identity):
+        """Refuse accidental acknowledgement into a different vector topology."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR IGNORE INTO catalog_settings VALUES ('index_target', ?)", (identity,))
+            target = db.execute("SELECT value FROM catalog_settings WHERE name='index_target'").fetchone()[0]
+            if target != identity:
+                raise ValueError("Catalog already bound to a different index target")
+
+    def reconcile_index_state(self, observed):
+        """Queue missing/stale desired states; report orphans without deleting them.
+
+        observed maps logical keys to sets of (revision, digest) from the index.
+        Existing pending events are preserved. Compare current state atomically.
+        """
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("""
+                SELECT d.logical_key,d.revision,d.archived,v.digest FROM documents d
+                JOIN versions v ON d.logical_key=v.logical_key AND d.revision=v.revision
+            """).fetchall()
+            queued = 0
+            for row in rows:
+                key = row["logical_key"]
+                expected = set() if row["archived"] else {(row["revision"], row["digest"])}
+                if observed.get(key, set()) == expected:
+                    continue
+                if not db.execute("SELECT 1 FROM index_outbox WHERE logical_key=?", (key,)).fetchone():
+                    self._enqueue(db, key, row["revision"], row["archived"])
+                    queued += 1
+            return {"queued": queued, "orphan_keys": sorted(set(observed) - {row["logical_key"] for row in rows})}
 
     def list_active(self, category=None, limit=100, after=""):
         if not isinstance(limit, int) or not 1 <= limit <= 1000:

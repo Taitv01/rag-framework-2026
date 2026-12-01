@@ -1,0 +1,117 @@
+"""End-to-end catalog -> outbox -> actual isolated Qdrant -> BM25."""
+import os
+from types import SimpleNamespace
+import uuid
+
+import pytest
+
+from src.core.embeddings import DocumentCachedEmbeddings
+from src.core.index_outbox import IndexOutboxWorker
+from src.core.knowledge_catalog import KnowledgeCatalog
+from src.core.knowledge_rag_sink import AdvancedRAGCatalogSink
+from src.rag.advanced_rag import AdvancedRAG
+from tests.fakes import HashEmbeddings
+
+
+@pytest.fixture
+def indexed_catalog(monkeypatch, tmp_path):
+    url = os.getenv("QDRANT_TEST_URL")
+    if not url:
+        if os.getenv("RAG_REQUIRE_LIBRARY_QDRANT") == "1":
+            pytest.fail("Qdrant acceptance service is required")
+        pytest.skip("requires isolated Qdrant service")
+    monkeypatch.setenv("RAG_BM25_ENGINE", "compact_prefix")
+    wrapper = DocumentCachedEmbeddings(HashEmbeddings(dim=64))
+    manager = SimpleNamespace(embeddings=wrapper, embed_documents=wrapper.embed_documents,
+                              embed_query=wrapper.embed_query)
+    monkeypatch.setattr("src.rag.advanced_rag.EmbeddingsManager", lambda **_: manager)
+    name = "knowledge_test_" + uuid.uuid4().hex
+    rag = AdvancedRAG(vector_store_provider="qdrant", collection_name=name, vector_store_url=url,
+                      transaction_journal_path=str(tmp_path / "undo.sqlite3"),
+                      use_hybrid=True, use_reranking=False, use_document_cards=False, use_graph=False,
+                      use_parent_context=False, use_cache=False)
+    catalog = KnowledgeCatalog(tmp_path / "catalog")
+    sink = AdvancedRAGCatalogSink(catalog, rag)
+    try:
+        yield catalog, sink, rag
+    finally:
+        try:
+            rag.vector_store.store.client.delete_collection(name)
+        finally:
+            rag.close_transaction_journal()
+            rag.vector_store.close()
+
+
+def test_update_replay_archive_and_reconciliation(indexed_catalog, monkeypatch):
+    catalog, sink, rag = indexed_catalog
+    worker = IndexOutboxWorker(catalog, sink)
+    key = "finance/report.txt"
+    filter_ = {"source_root": sink.namespace, "catalog_key": key}
+    catalog.put(key, "Báo cáo doanh thu tháng một".encode())
+    catalog.put("other/report.txt", "Truyện cổ tích".encode())
+    assert worker.drain() == 2
+    assert rag.vector_store.count() == 2
+    first = rag.retrieve("doanh thu", k=5, filter=filter_)
+    assert len(first) == 1 and first[0].metadata["catalog_revision"] == 1
+    catalog.put(key, "Báo cáo lợi nhuận tháng hai".encode())
+    with monkeypatch.context() as patch:
+        def crash(_):
+            raise RuntimeError("injected after durable commit")
+        patch.setattr(catalog, "acknowledge_index_event", crash)
+        with pytest.raises(RuntimeError, match="injected"):
+            worker.drain()
+    assert catalog.pending_index_count() == 1
+    assert worker.drain() == 1
+    docs = rag.retrieve("lợi nhuận", k=5, filter=filter_)
+    assert len(docs) == 1 and docs[0].metadata["catalog_revision"] == 2
+    assert "tháng hai" in docs[0].page_content
+    assert rag.vector_store.count() == 2
+    assert sink.reconcile() == {"queued": 0, "orphan_keys": []}
+    assert rag.delete_documents(filter_) == 1
+    assert sink.reconcile()["queued"] == 1
+    assert worker.drain() == 1
+    assert rag.vector_store.count() == 2
+    assert catalog.archive(key)
+    assert worker.drain() == 1
+    assert rag.retrieve("doanh thu", k=5, filter=filter_) == []
+    assert rag.vector_store.count() == 1
+    assert sink.reconcile()["queued"] == 0
+
+
+def test_rollback_keeps_pending_event(indexed_catalog, monkeypatch):
+    catalog, sink, rag = indexed_catalog
+    worker = IndexOutboxWorker(catalog, sink)
+    key = "a.md"
+    catalog.put(key, b"old version")
+    worker.drain()
+    catalog.put(key, b"new version")
+    delete = rag.vector_store.delete
+    with monkeypatch.context() as patch:
+        def fail(*args, **kwargs):
+            delete(*args, **kwargs)
+            raise RuntimeError("injected after delete")
+        patch.setattr(rag.vector_store, "delete", fail)
+        with pytest.raises(RuntimeError, match="injected"):
+            worker.drain()
+    assert catalog.pending_index_count() == 1
+    assert not rag.index_recovery_required
+    filter_ = {"source_root": sink.namespace, "catalog_key": key}
+    docs = rag.retrieve("old version", filter=filter_)
+    assert len(docs) == 1 and docs[0].page_content == "old version"
+    assert rag.vector_store.count() == 1
+    assert worker.drain() == 1
+    docs = rag.retrieve("new version", filter=filter_)
+    assert len(docs) == 1 and docs[0].page_content == "new version"
+    assert rag.vector_store.count() == 1
+
+
+def test_unsupported_and_target_binding(indexed_catalog):
+    catalog, sink, rag = indexed_catalog
+    catalog.put("bad.pdf", b"not text")
+    with pytest.raises(ValueError, match="Only UTF-8"):
+        IndexOutboxWorker(catalog, sink).drain()
+    assert catalog.pending_index_count() == 1
+    assert rag.vector_store.count() == 0
+    with pytest.raises(ValueError, match="different index target"):
+        catalog.bind_index_target("another-target")
+    assert KnowledgeCatalog(catalog.root).catalog_id == catalog.catalog_id
