@@ -1,0 +1,150 @@
+"""Opt-in durable knowledge catalog; no implicit migration or vector writes."""
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from pathlib import Path
+import sqlite3
+from datetime import datetime, timezone
+
+MAX_CONTENT_BYTES = 32 * 1024 * 1024
+
+
+class KnowledgeCatalog:
+    """Logical document identities, immutable versions and deduplicated blobs.
+
+    SQLite commits bytes and metadata together. The database must be on a
+    trusted local filesystem; callers supply stable logical keys, not paths.
+    """
+
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path = self.root / "knowledge-v2.sqlite3"
+        with self._db() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS blobs (
+                    digest TEXT PRIMARY KEY, content BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS documents (
+                    logical_key TEXT PRIMARY KEY, revision INTEGER NOT NULL,
+                    archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+                );
+                CREATE TABLE IF NOT EXISTS versions (
+                    logical_key TEXT NOT NULL REFERENCES documents(logical_key),
+                    revision INTEGER NOT NULL,
+                    digest TEXT NOT NULL REFERENCES blobs(digest),
+                    category TEXT NOT NULL, metadata TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(logical_key, revision)
+                );
+                CREATE INDEX IF NOT EXISTS versions_category ON versions(category);
+            """)
+
+    @contextmanager
+    def _db(self):
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _key(value):
+        if not isinstance(value, str) or not value.strip() or len(value) > 1024 or "\x00" in value:
+            raise ValueError("Invalid logical key")
+        return value
+
+    def put(self, logical_key, content, category="chung", metadata=None):
+        """Add a version atomically; exact repeated inputs are idempotent."""
+        key = self._key(logical_key)
+        if not isinstance(content, bytes) or len(content) > MAX_CONTENT_BYTES:
+            raise ValueError("Content must be bytes, at most 32 MiB")
+        if not isinstance(category, str) or not category.strip() or len(category) > 256:
+            raise ValueError("Invalid category")
+        if metadata is not None and not isinstance(metadata, dict):
+            raise ValueError("Metadata must be a dictionary")
+        encoded = json.dumps(metadata or {}, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        if len(encoded.encode("utf-8")) > 65536:
+            raise ValueError("Metadata too large")
+        digest = sha256(content).hexdigest()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("""
+                SELECT d.archived, v.* FROM documents d JOIN versions v
+                ON d.logical_key=v.logical_key AND d.revision=v.revision
+                WHERE d.logical_key=?
+            """, (key,)).fetchone()
+            if (current is not None and not current["archived"]
+                    and (current["digest"], current["category"], current["metadata"])
+                    == (digest, category, encoded)):
+                return self._record(current)
+            revision = 1 if current is None else current["revision"] + 1
+            db.execute("INSERT OR IGNORE INTO blobs VALUES (?,?)", (digest, content))
+            db.execute("""
+                INSERT INTO documents(logical_key,revision,archived) VALUES (?,?,0)
+                ON CONFLICT(logical_key) DO UPDATE SET revision=excluded.revision, archived=0
+            """, (key, revision))
+            db.execute("INSERT INTO versions VALUES (?,?,?,?,?,?)",
+                       (key, revision, digest, category, encoded,
+                        datetime.now(timezone.utc).isoformat()))
+            row = db.execute("SELECT * FROM versions WHERE logical_key=? AND revision=?",
+                             (key, revision)).fetchone()
+            return self._record(row)
+
+    @staticmethod
+    def _record(row):
+        return {"logical_key": row["logical_key"], "revision": row["revision"],
+                "sha256": row["digest"], "category": row["category"],
+                "metadata": json.loads(row["metadata"]), "created_at": row["created_at"]}
+
+    def history(self, logical_key):
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM versions WHERE logical_key=? ORDER BY revision",
+                              (self._key(logical_key),)).fetchall()
+            return [self._record(row) for row in rows]
+
+    def read(self, logical_key, revision=None):
+        """Read active latest or explicit historical version; verify SHA-256."""
+        key = self._key(logical_key)
+        with self._db() as db:
+            if revision is None:
+                row = db.execute("""
+                    SELECT b.digest,b.content FROM documents d JOIN versions v
+                    ON d.logical_key=v.logical_key AND d.revision=v.revision
+                    JOIN blobs b ON b.digest=v.digest
+                    WHERE d.logical_key=? AND d.archived=0
+                """, (key,)).fetchone()
+            else:
+                row = db.execute("""
+                    SELECT b.digest,b.content FROM versions v JOIN blobs b ON b.digest=v.digest
+                    WHERE v.logical_key=? AND v.revision=?
+                """, (key, revision)).fetchone()
+            if row is None:
+                raise KeyError(key)
+            if sha256(row["content"]).hexdigest() != row["digest"]:
+                raise RuntimeError("Knowledge blob integrity mismatch")
+            return row["content"]
+
+    def archive(self, logical_key):
+        """Hide a document from active reads/listings; retain version history."""
+        with self._db() as db:
+            cursor = db.execute("UPDATE documents SET archived=1 WHERE logical_key=? AND archived=0",
+                                (self._key(logical_key),))
+            return cursor.rowcount == 1
+
+    def list_active(self, category=None, limit=100, after=""):
+        if not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("Invalid page size")
+        with self._db() as db:
+            rows = db.execute("""
+                SELECT v.* FROM documents d JOIN versions v
+                ON d.logical_key=v.logical_key AND d.revision=v.revision
+                WHERE d.archived=0 AND d.logical_key>? AND (? IS NULL OR v.category=?)
+                ORDER BY d.logical_key LIMIT ?
+            """, (after, category, category, limit)).fetchall()
+            return [self._record(row) for row in rows]
