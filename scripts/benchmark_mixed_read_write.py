@@ -52,6 +52,29 @@ class TimedLock:
                 for kind, rows in self.samples.items() if rows}
 
 
+class PhaseProfiler:
+    """Inclusive timings of selected writer phases; nested durations are not additive."""
+    def __init__(self):
+        self.samples = {}
+
+    def instrument(self, obj, name, label):
+        original = getattr(obj, name)
+
+        def measured(*args, **kwargs):
+            start = time.perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                self.samples.setdefault(label, []).append((time.perf_counter()-start)*1000)
+
+        setattr(obj, name, measured)
+
+    def report(self):
+        return {label: {"calls": len(rows), "total_ms": sum(rows),
+                        "p95_ms": float(np.percentile(rows, 95))}
+                for label, rows in self.samples.items()}
+
+
 def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
     require_ci()
     guarded = mode == "guarded"
@@ -80,6 +103,16 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
             ingest = time.perf_counter()-start
             lock = TimedLock(rag._index_lock)
             rag._index_lock = lock
+            phases = PhaseProfiler()
+            for name in ("_refresh_retriever", "_drop_matching", "_index_loaded_documents",
+                         "_add_chunks_to_vector_store"):
+                phases.instrument(rag, name, name)
+            for name in ("delete", "persist"):
+                phases.instrument(rag.vector_store, name, "vector_" + name)
+            if rag._journal is None:
+                raise RuntimeError("Transaction journal required")
+            for name in ("begin", "commit"):
+                phases.instrument(rag._journal, name, "journal_" + name)
             path = Path(tmp)/"mutable.txt"
             def read(i):
                 start = time.perf_counter()
@@ -128,7 +161,7 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
                 raise RuntimeError("Final index integrity mismatch")
             return {"mode": mode, "chunks": size, "reads": len(reads), "upserts": len(writes),
                     "deletes": cycles, "workers": workers, "cycles": cycles,
-                    "lock_timings": lock.report(), "ingest_seconds": ingest, "wall_seconds": elapsed,
+                    "lock_timings": lock.report(), "writer_phases": phases.report(), "ingest_seconds": ingest, "wall_seconds": elapsed,
                     "read_p95_ms": float(np.percentile(reads, 95)),
                     "write_and_verify_p95_ms": float(np.percentile(writes, 95)),
                     "passed": True}
