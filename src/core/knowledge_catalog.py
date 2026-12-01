@@ -40,6 +40,21 @@ class KnowledgeCatalog:
                 );
                 CREATE INDEX IF NOT EXISTS versions_category ON versions(category);
             """)
+            # Migrate existing catalogs once; enqueue their current desired state.
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='index_outbox'").fetchone():
+                db.execute("""
+                    CREATE TABLE index_outbox (
+                        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        logical_key TEXT NOT NULL UNIQUE REFERENCES documents(logical_key),
+                        revision INTEGER NOT NULL,
+                        archived INTEGER NOT NULL CHECK(archived IN (0,1))
+                    )
+                """)
+                db.execute("""
+                    INSERT INTO index_outbox(logical_key,revision,archived)
+                    SELECT logical_key,revision,archived FROM documents
+                """)
 
     @contextmanager
     def _db(self):
@@ -92,6 +107,7 @@ class KnowledgeCatalog:
             db.execute("INSERT INTO versions VALUES (?,?,?,?,?,?)",
                        (key, revision, digest, category, encoded,
                         datetime.now(timezone.utc).isoformat()))
+            self._enqueue(db, key, revision, False)
             row = db.execute("SELECT * FROM versions WHERE logical_key=? AND revision=?",
                              (key, revision)).fetchone()
             return self._record(row)
@@ -132,10 +148,43 @@ class KnowledgeCatalog:
 
     def archive(self, logical_key):
         """Hide a document from active reads/listings; retain version history."""
+        key = self._key(logical_key)
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
             cursor = db.execute("UPDATE documents SET archived=1 WHERE logical_key=? AND archived=0",
-                                (self._key(logical_key),))
-            return cursor.rowcount == 1
+                                (key,))
+            if cursor.rowcount != 1:
+                return False
+            revision = db.execute("SELECT revision FROM documents WHERE logical_key=?", (key,)).fetchone()[0]
+            self._enqueue(db, key, revision, True)
+            return True
+
+    @staticmethod
+    def _enqueue(db, key, revision, archived):
+        # Coalesce superseded desired states, with a new monotonic event ID.
+        db.execute("INSERT OR REPLACE INTO index_outbox(logical_key,revision,archived) VALUES (?,?,?)",
+                   (key, revision, int(archived)))
+
+    def next_index_event(self):
+        """Return oldest pending desired state, without acknowledging it."""
+        with self._db() as db:
+            row = db.execute("""
+                SELECT o.event_id,o.archived,v.* FROM index_outbox o JOIN versions v
+                ON o.logical_key=v.logical_key AND o.revision=v.revision
+                ORDER BY o.event_id LIMIT 1
+            """).fetchone()
+            if row is None:
+                return None
+            return {**self._record(row), "event_id": row["event_id"], "archived": bool(row["archived"])}
+
+    def acknowledge_index_event(self, event_id):
+        """Compare-and-delete: a concurrent newer event must remain pending."""
+        with self._db() as db:
+            return db.execute("DELETE FROM index_outbox WHERE event_id=?", (event_id,)).rowcount == 1
+
+    def pending_index_count(self):
+        with self._db() as db:
+            return db.execute("SELECT COUNT(*) FROM index_outbox").fetchone()[0]
 
     def list_active(self, category=None, limit=100, after=""):
         if not isinstance(limit, int) or not 1 <= limit <= 1000:
