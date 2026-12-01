@@ -75,6 +75,20 @@ class PhaseProfiler:
                 for label, rows in self.samples.items()}
 
 
+def instrument_writer(rag):
+    phases = PhaseProfiler()
+    for method_name in ("_refresh_retriever", "_drop_matching", "_index_loaded_documents",
+                 "_add_chunks_to_vector_store"):
+        phases.instrument(rag, method_name, method_name)
+    for method_name in ("delete", "persist"):
+        phases.instrument(rag.vector_store, method_name, "vector_" + method_name)
+    if rag._journal is None:
+        raise RuntimeError("Transaction journal required")
+    for method_name in ("begin", "commit"):
+        phases.instrument(rag._journal, method_name, "journal_" + method_name)
+    return phases
+
+
 def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
     require_ci()
     guarded = mode == "guarded"
@@ -85,12 +99,12 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
     wrapper = DocumentCachedEmbeddings(inner) if guarded else QueryCachedEmbeddings(inner)
     manager = SimpleNamespace(embeddings=wrapper, embed_documents=wrapper.embed_documents,
                               embed_query=wrapper.embed_query)
-    name = "mixed_" + uuid.uuid4().hex
+    collection_name = "mixed_" + uuid.uuid4().hex
     with tempfile.TemporaryDirectory() as tmp:
         with patch("src.rag.advanced_rag.EmbeddingsManager", return_value=manager):
             rag = AdvancedRAG(vector_store_provider="qdrant",
                               vector_store_url="http://127.0.0.1:6333",
-                              collection_name=name, transaction_journal_path=str(Path(tmp)/"undo.sqlite3"),
+                              collection_name=collection_name, transaction_journal_path=str(Path(tmp)/"undo.sqlite3"),
                               use_hybrid=True, use_reranking=False, use_document_cards=False,
                               use_graph=False, use_parent_context=False, use_cache=False)
         client = rag.vector_store.store.client
@@ -98,21 +112,12 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
             start = time.perf_counter()
             rag.add_texts([f"Tai lieu nghien cuu ma {i}" for i in range(size)],
                           [{"source": f"base-{i}", "group": "base"} for i in range(size)])
-            if rag.num_chunks != size or client.count(name, exact=True).count != size:
+            if rag.num_chunks != size or client.count(collection_name, exact=True).count != size:
                 raise RuntimeError("Incomplete initial corpus")
             ingest = time.perf_counter()-start
             lock = TimedLock(rag._index_lock)
             rag._index_lock = lock
-            phases = PhaseProfiler()
-            for name in ("_refresh_retriever", "_drop_matching", "_index_loaded_documents",
-                         "_add_chunks_to_vector_store"):
-                phases.instrument(rag, name, name)
-            for name in ("delete", "persist"):
-                phases.instrument(rag.vector_store, name, "vector_" + name)
-            if rag._journal is None:
-                raise RuntimeError("Transaction journal required")
-            for name in ("begin", "commit"):
-                phases.instrument(rag._journal, name, "journal_" + name)
+            phases = instrument_writer(rag)
             path = Path(tmp)/"mutable.txt"
             def read(i):
                 start = time.perf_counter()
@@ -157,7 +162,7 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
                     reads.extend(f.result() for f in readers)
                     writes.extend(writer.result())
             elapsed = time.perf_counter()-start
-            if rag.num_chunks != size or client.count(name, exact=True).count != size or rag.index_recovery_required:
+            if rag.num_chunks != size or client.count(collection_name, exact=True).count != size or rag.index_recovery_required:
                 raise RuntimeError("Final index integrity mismatch")
             return {"mode": mode, "chunks": size, "reads": len(reads), "upserts": len(writes),
                     "deletes": cycles, "workers": workers, "cycles": cycles,
@@ -167,7 +172,7 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
                     "passed": True}
         finally:
             try:
-                client.delete_collection(name)
+                client.delete_collection(collection_name)
             finally:
                 rag.close_transaction_journal()
                 rag.vector_store.close()
