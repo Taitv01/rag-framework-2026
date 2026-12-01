@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
+from contextlib import contextmanager
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,7 +20,39 @@ from src.rag.advanced_rag import AdvancedRAG
 from tests.fakes import HashEmbeddings
 
 
-def run(size, mode):
+class TimedLock:
+    """Benchmark-only wrapper; preserve underlying lock semantics."""
+    def __init__(self, inner):
+        self.inner = inner
+        self.samples = {"read": [], "write": []}
+        self.guard = threading.Lock()
+
+    @contextmanager
+    def measure(self, kind):
+        start = time.perf_counter()
+        with getattr(self.inner, kind)():
+            acquired = time.perf_counter()
+            try:
+                yield
+            finally:
+                held = time.perf_counter()-acquired
+        with self.guard:
+            self.samples[kind].append(((acquired-start)*1000, held*1000))
+
+    def read(self):
+        return self.measure("read")
+
+    def write(self):
+        return self.measure("write")
+
+    def report(self):
+        return {kind: {"samples": len(rows),
+                       "wait_p95_ms": float(np.percentile([r[0] for r in rows], 95)),
+                       "hold_p95_ms": float(np.percentile([r[1] for r in rows], 95))}
+                for kind, rows in self.samples.items() if rows}
+
+
+def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
     require_ci()
     guarded = mode == "guarded"
     os.environ.update(RAG_BM25_ENGINE="compact" if guarded else "legacy",
@@ -44,6 +78,8 @@ def run(size, mode):
             if rag.num_chunks != size or client.count(name, exact=True).count != size:
                 raise RuntimeError("Incomplete initial corpus")
             ingest = time.perf_counter()-start
+            lock = TimedLock(rag._index_lock)
+            rag._index_lock = lock
             path = Path(tmp)/"mutable.txt"
             def read(i):
                 start = time.perf_counter()
@@ -54,9 +90,9 @@ def run(size, mode):
                     raise RuntimeError("Missing or cross-source read")
                 return (time.perf_counter()-start)*1000
 
-            def write():
+            def write(cycle):
                 timings = []
-                for version in range(3):
+                for version in range(cycle*3, cycle*3+3):
                     start = time.perf_counter()
                     path.write_text(f"Tai lieu cap nhat version {version}", encoding="utf-8")
                     rag.add_files({"mutable.txt": path}, source_root="mixed")
@@ -71,16 +107,28 @@ def run(size, mode):
                 return timings
 
             start = time.perf_counter()
-            with ThreadPoolExecutor(max_workers=5) as pool:
-                writer = pool.submit(write)
-                readers = [pool.submit(read, i*7919) for i in range(80)]
-                reads = [f.result() for f in readers]
-                writes = writer.result()
+            reads, writes = [], []
+            with ThreadPoolExecutor(max_workers=workers+1) as pool:
+                for cycle in range(cycles):
+                    barrier = threading.Barrier(2)
+                    def start_write():
+                        barrier.wait(timeout=30)
+                        return write(cycle)
+                    def first_read():
+                        barrier.wait(timeout=30)
+                        return read(cycle*7919)
+                    writer = pool.submit(start_write)
+                    readers = [pool.submit(first_read)]
+                    readers.extend(pool.submit(read, (cycle*readers_per_cycle+i)*7919)
+                                   for i in range(1, readers_per_cycle))
+                    reads.extend(f.result() for f in readers)
+                    writes.extend(writer.result())
             elapsed = time.perf_counter()-start
             if rag.num_chunks != size or client.count(name, exact=True).count != size or rag.index_recovery_required:
                 raise RuntimeError("Final index integrity mismatch")
             return {"mode": mode, "chunks": size, "reads": len(reads), "upserts": len(writes),
-                    "deletes": 1, "ingest_seconds": ingest, "wall_seconds": elapsed,
+                    "deletes": cycles, "workers": workers, "cycles": cycles,
+                    "lock_timings": lock.report(), "ingest_seconds": ingest, "wall_seconds": elapsed,
                     "read_p95_ms": float(np.percentile(reads, 95)),
                     "write_and_verify_p95_ms": float(np.percentile(writes, 95)),
                     "passed": True}
@@ -96,12 +144,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--documents", type=int, choices=(10000, 50000, 100000), required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--cycles", type=int, choices=(1, 5, 10), default=1)
+    parser.add_argument("--readers-per-cycle", type=int, choices=(20, 80), default=80)
+    parser.add_argument("--workers", type=int, choices=(4, 8), default=4)
     args = parser.parse_args()
     require_ci()
-    report = {"scope": "synthetic_mixed_transaction_smoke", "passed": False, "rows": []}
+    report = {"scope": "synthetic_mixed_transaction_profile", "passed": False, "rows": []}
     try:
         for mode in ("legacy", "guarded"):
-            report["rows"].append(run(args.documents, mode))
+            report["rows"].append(run(args.documents, mode, args.cycles, args.readers_per_cycle, args.workers))
         report["passed"] = True
     finally:
         args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
