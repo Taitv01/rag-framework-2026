@@ -91,8 +91,8 @@ def instrument_writer(rag):
 
 def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
     require_ci()
-    guarded = mode == "guarded"
-    os.environ.update(RAG_BM25_ENGINE="compact" if guarded else "legacy",
+    guarded = mode in ("guarded", "optimized")
+    os.environ.update(RAG_BM25_ENGINE="compact_prefix" if mode == "optimized" else ("compact" if guarded else "legacy"),
                       RAG_ADAPTIVE_HYBRID="on" if guarded else "off",
                       RAG_LEXICAL_COVERAGE="on")
     inner = HashEmbeddings(dim=64)
@@ -185,13 +185,20 @@ def main():
     parser.add_argument("--cycles", type=int, choices=(1, 5, 10), default=1)
     parser.add_argument("--readers-per-cycle", type=int, choices=(20, 80), default=80)
     parser.add_argument("--workers", type=int, choices=(4, 8), default=4)
+    parser.add_argument("--optimization-ab", action="store_true")
     args = parser.parse_args()
     require_ci()
     report = {"scope": "synthetic_mixed_transaction_profile", "passed": False, "rows": []}
     try:
-        for mode in ("legacy", "guarded"):
+        for mode in (("guarded", "optimized") if args.optimization_ab else ("legacy", "guarded")):
             report["rows"].append(run(args.documents, mode, args.cycles, args.readers_per_cycle, args.workers))
-        report["passed"] = True
+        if args.optimization_ab:
+            baseline, candidate = report["rows"]
+            ratio = candidate["writer_phases"]["_refresh_retriever"]["total_ms"] / baseline["writer_phases"]["_refresh_retriever"]["total_ms"]
+            report["refresh_ratio"] = ratio
+            report["passed"] = ratio <= 0.9 and candidate["read_p95_ms"] <= baseline["read_p95_ms"] * 1.2
+        else:
+            report["passed"] = True
     finally:
         args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
         print(json.dumps(report, indent=2))

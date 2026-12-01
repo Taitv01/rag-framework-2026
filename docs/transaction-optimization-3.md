@@ -1,0 +1,3 @@
+# Transaction optimization 3.0 candidate
+
+Measured a855c5f 100k/400 guarded: refresh total 40.095s, P95 2439ms, drop P95 524ms, write+verify P95 5413ms. All four profiling jobs passed. Opt-in compact_prefix reuses immutable prefix postings, rebuilding suffix and exact global IDF/length normalization. Arbitrary edits may require full rebuild. Default unchanged; not full incremental indexing. Compare guarded vs optimized on identical workloads at 10k/50k/100k; require refresh total <=90% baseline and read P95 <=120% baseline, plus existing integrity assertions and parity/rollback tests. These are initial experimental gates, not production SLA. No journal or lock changes. Candidate may fail performance gate; do not promote until evidence. Security remains blocked.

@@ -13,9 +13,10 @@ from tests.fakes import HashEmbeddings
 
 
 @pytest.mark.skipif(not os.getenv("QDRANT_TEST_URL"), reason="requires isolated Qdrant CI service")
-@pytest.mark.parametrize("combined", [False, True])
-def test_readers_wait_for_failed_and_committed_write(monkeypatch, tmp_path, combined):
-    monkeypatch.setenv("RAG_BM25_ENGINE", "compact" if combined else "legacy")
+@pytest.mark.parametrize("engine", ["legacy", "compact", "compact_prefix"])
+def test_readers_wait_for_failed_and_committed_write(monkeypatch, tmp_path, engine):
+    combined = engine != "legacy"
+    monkeypatch.setenv("RAG_BM25_ENGINE", engine)
     monkeypatch.setenv("RAG_ADAPTIVE_HYBRID", "on" if combined else "off")
     inner = HashEmbeddings(dim=64)
     wrapper = DocumentCachedEmbeddings(inner) if combined else QueryCachedEmbeddings(inner)

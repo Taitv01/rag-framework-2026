@@ -135,6 +135,8 @@ class RetrieverManager:
         reranker_model: Optional[str] = None,
         previous_token_cache=None,
         previous_frequency_cache=None,
+        previous_bm25=None,
+        previous_bm25_folded=None,
     ):
         """
         Initialize retriever manager.
@@ -176,10 +178,11 @@ class RetrieverManager:
         if self._adaptive_hybrid not in ("on", "off"):
             raise ValueError("RAG_ADAPTIVE_HYBRID must be on or off")
         self._bm25_engine = os.getenv("RAG_BM25_ENGINE", "legacy").strip().lower()
-        if self._bm25_engine not in ("legacy", "postings", "compact"):
-            raise ValueError("RAG_BM25_ENGINE must be legacy, postings or compact")
+        if self._bm25_engine not in ("legacy", "postings", "compact", "compact_prefix"):
+            raise ValueError("RAG_BM25_ENGINE must be legacy, postings, compact or compact_prefix")
         if use_hybrid and documents:
-            self._init_bm25(documents, previous_token_cache, previous_frequency_cache)
+            self._init_bm25(documents, previous_token_cache, previous_frequency_cache,
+                            previous_bm25, previous_bm25_folded)
 
         # Initialize re-ranker (loading a cross-encoder takes seconds and GBs: reuse one)
         self._reranker = reranker
@@ -224,19 +227,24 @@ class RetrieverManager:
         return self._bm25.get_scores(self._tokenize_for_bm25(query))
 
     def _init_bm25(self, documents: List[Document], previous_token_cache=None,
-                   previous_frequency_cache=None):
+                   previous_frequency_cache=None, previous_bm25=None,
+                   previous_bm25_folded=None):
         """Initialize BM25 retriever with Vietnamese-aware tokenization."""
         try:
             from rank_bm25 import BM25Okapi
 
-            if self._bm25_engine == "compact":
-                from src.core.compact_bm25 import CompactBM25, frequency_corpus
+            if self._bm25_engine in ("compact", "compact_prefix"):
+                from src.core.compact_bm25 import CompactBM25, PrefixCompactBM25, frequency_corpus
 
                 primary, folded, cache, stats = frequency_corpus(
                     documents, self._tokenize_for_bm25, self._tokenize_folded,
                     previous_frequency_cache)
-                bm25 = CompactBM25.from_frequencies(primary) if any(primary) else None
-                bm25_folded = CompactBM25.from_frequencies(folded) if any(folded) else None
+                if self._bm25_engine == "compact_prefix":
+                    bm25 = PrefixCompactBM25.from_frequencies(primary, previous=previous_bm25) if any(primary) else None
+                    bm25_folded = PrefixCompactBM25.from_frequencies(folded, previous=previous_bm25_folded) if any(folded) else None
+                else:
+                    bm25 = CompactBM25.from_frequencies(primary) if any(primary) else None
+                    bm25_folded = CompactBM25.from_frequencies(folded) if any(folded) else None
                 self._bm25_frequency_cache = cache
                 self._bm25_frequency_stats = stats
             elif self._bm25_engine == "postings":
