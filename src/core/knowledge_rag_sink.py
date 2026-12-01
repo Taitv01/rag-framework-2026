@@ -33,7 +33,7 @@ class AdvancedRAGCatalogSink:
         name = sha256((self.namespace + "\0" + key).encode("utf-8")).hexdigest()
         return {"source_root": self.namespace, "relative_source": name}
 
-    def replace(self, event, content):
+    def _prepare(self, event, content):
         key = event["logical_key"]
         if sha256(content).hexdigest() != event["sha256"]:
             raise ValueError("Content digest mismatch")
@@ -53,6 +53,11 @@ class AdvancedRAGCatalogSink:
         # timestamps or user metadata overriding reserved identity fields.
         for doc in docs:
             doc.metadata.update(metadata)
+        return docs, identity
+
+    def replace(self, event, content):
+        key = event["logical_key"]
+        docs, identity = self._prepare(event, content)
         # Serialize with other ingestion until the committed generation is measured.
         with self.rag._ingest_lock:
             self.rag._index_prepared(docs, replaced=[identity])
@@ -61,6 +66,43 @@ class AdvancedRAGCatalogSink:
                     doc for doc in self.rag._chunks if doc.metadata.get("catalog_key") == key)
                 count, fingerprint = self._fingerprints(points).get(key, (0, ""))
             self.catalog.record_index_receipt(event, count, fingerprint)
+
+    def apply_batch(self, payloads):
+        """One journaled transaction, one retriever refresh, one receipt per key.
+
+        Parse before touching the index. Bound aggregate extracted content; on
+        failure the entire batch remains pending and can be retried smaller.
+        """
+        if not payloads or len(payloads) > 128:
+            raise ValueError("Invalid index batch size")
+        docs, names, keys, active = [], [], set(), {}
+        chars = 0
+        for event, content in payloads:
+            key = event["logical_key"]
+            if key in keys:
+                raise ValueError("Duplicate logical key in batch")
+            keys.add(key)
+            names.append(self._identity(key)["relative_source"])
+            if not event["archived"]:
+                loaded, _ = self._prepare(event, content)
+                chars += sum(len(doc.page_content) for doc in loaded)
+                if chars > 8_000_000 or len(docs) + len(loaded) > 40_000:
+                    raise ValueError("Batch extraction limit exceeded; retry with smaller batch")
+                docs.extend(loaded)
+                active[key] = (event["revision"], event["sha256"])
+        # A list-valued relative_source matches any listed key, scoped to this
+        # namespace. Avoid N corpus scans for N individual replacement filters.
+        scope = {"source_root": self.namespace, "relative_source": names}
+        with self.rag._ingest_lock:
+            self.rag._index_prepared(docs, replaced=[scope])
+            with self.rag._index_lock.read():
+                state, points = self._snapshot(
+                    doc for doc in self.rag._chunks if doc.metadata.get("catalog_key") in keys)
+                expected = {key: {value} for key, value in active.items()}
+                if state != expected:
+                    raise RuntimeError("Committed batch state mismatch; replay required")
+                receipts = self._fingerprints(points)
+            return receipts
 
     def remove(self, event):
         self.rag.delete_documents(self._identity(event["logical_key"]))

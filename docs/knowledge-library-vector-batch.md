@@ -1,0 +1,7 @@
+# Knowledge Library 2.0.6b — opt-in batch vector indexing
+
+1d6e389: 30/30 acceptance tests, catalog scale 10k/50k/100k passed. At 100k ingestion 49.06s, replay 91.30s, backup 0.391s, restore 0.393s, 99,900 active, 100,100 versions, 10,100 blobs, 100,000 events. The 50k runner was slower than 100k on replay; no cross-run scaling claim. Security still blocked.
+
+Batch worker fetches bounded ordered event metadata (default 32, maximum 128, raw content budget 64 MiB); reads immutable revisions, parses before index writes, limits extracted aggregate to 8M chars/40k sections. One namespace-scoped list filter, one existing journaled index transaction and retriever refresh for mixed upserts/archives. Completeness receipts and compare-by-ID ACK commit together in SQLite after index commit. Concurrent supersession preserves newer events. Failure before ACK leaves the batch pending; replay remains idempotent. Old serial path unchanged. A bad event blocks its batch; retry smaller manually, no DLQ or automated backoff. Postcommit validation/ACK errors do not roll back an already committed index; replay repairs. No distributed transaction.
+
+New Qdrant integration regressions test mixed writes, replay after ACK failure, rollback after vector deletion, supersession, parser failure. Benchmark A/B 1k serial vs batch32, require >=10% faster initial drain and fewer refresh calls; 5k/10k batch-only integrity scale. Actual Qdrant with synthetic HashEmbeddings, not real model and not 100k vector benchmark. All prior tests and security gates preserved. No merge.

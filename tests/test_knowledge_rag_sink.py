@@ -213,3 +213,73 @@ def test_restore_and_rebuild_lost_vector_index(monkeypatch, tmp_path):
         finally:
             rag.close_transaction_journal()
             rag.vector_store.close()
+
+
+def test_batch_mixed_update_archive_and_ack_replay(indexed_catalog, monkeypatch):
+    catalog, sink, rag = indexed_catalog
+    worker = IndexOutboxWorker(catalog, sink)
+    for key in ("a.txt", "b.txt", "c.txt"):
+        catalog.put(key, b"old")
+    assert worker.drain_batch(batch_size=3) == 3
+    assert rag.vector_store.count() == 3
+    catalog.put("a.txt", b"new alpha")
+    catalog.archive("b.txt")
+    catalog.put("d.txt", b"new delta")
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise RuntimeError("injected before batch ACK")
+        patch.setattr(catalog, "complete_index_batch", fail)
+        with pytest.raises(RuntimeError, match="injected"):
+            worker.drain_batch(batch_size=3)
+    assert catalog.pending_index_count() == 3
+    assert worker.drain_batch(batch_size=3) == 3
+    assert rag.vector_store.count() == 3
+    assert catalog.pending_index_count() == 0
+    assert sink.reconcile() == {"queued": 0, "orphan_keys": []}
+    assert not rag.retrieve("old", filter={"source_root": sink.namespace, "catalog_key": "b.txt"})
+
+
+def test_batch_rollback_and_concurrent_supersession(indexed_catalog, monkeypatch):
+    catalog, sink, rag = indexed_catalog
+    worker = IndexOutboxWorker(catalog, sink)
+    catalog.put("a.txt", b"old alpha")
+    catalog.put("b.txt", b"old beta")
+    worker.drain_batch()
+    catalog.put("a.txt", b"new alpha")
+    catalog.put("b.txt", b"new beta")
+    original = rag.vector_store.delete
+    with monkeypatch.context() as patch:
+        def fail(*args, **kwargs):
+            original(*args, **kwargs)
+            raise RuntimeError("injected batch delete failure")
+        patch.setattr(rag.vector_store, "delete", fail)
+        with pytest.raises(RuntimeError, match="injected"):
+            worker.drain_batch()
+    assert catalog.pending_index_count() == 2
+    assert rag.vector_store.count() == 2
+    assert all(d.metadata["catalog_revision"] == 1 for d in rag.vector_store.get_all_documents())
+    assert not rag.index_recovery_required
+    apply = sink.apply_batch
+    with monkeypatch.context() as patch:
+        def supersede(payloads):
+            receipts = apply(payloads)
+            catalog.put("a.txt", b"latest alpha")
+            return receipts
+        patch.setattr(sink, "apply_batch", supersede)
+        assert worker.drain_batch(limit=2) == 2
+    assert catalog.pending_index_count() == 1
+    assert worker.drain_batch() == 1
+    assert rag.vector_store.count() == 2
+    assert sink.reconcile()["queued"] == 0
+    docs = rag.retrieve("latest", filter={"source_root": sink.namespace, "catalog_key": "a.txt"})
+    assert len(docs) == 1 and docs[0].metadata["catalog_revision"] == 3
+
+
+def test_batch_parse_failure_is_atomic(indexed_catalog):
+    catalog, sink, rag = indexed_catalog
+    catalog.put("a.txt", b"valid")
+    catalog.put("bad.bin", b"invalid")
+    with pytest.raises(ValueError, match="Unsupported"):
+        IndexOutboxWorker(catalog, sink).drain_batch()
+    assert catalog.pending_index_count() == 2
+    assert rag.vector_store.count() == 0

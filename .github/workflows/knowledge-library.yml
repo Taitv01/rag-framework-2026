@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "scripts/benchmark_knowledge_catalog.py"
+      - "scripts/benchmark_knowledge_vector_batch.py"
       - "tests/test_knowledge_catalog_scale.py"
       - "src/core/knowledge_catalog.py"
       - "tests/test_knowledge_catalog.py"
@@ -79,4 +80,43 @@ jobs:
         with:
           name: knowledge-catalog-scale-${{ matrix.documents }}
           path: knowledge-scale.json
+          if-no-files-found: warn
+
+  vector-batch-scale:
+    needs: catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        documents: [1000, 5000, 10000]
+    services:
+      qdrant:
+        image: qdrant/qdrant:latest
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c ':> /dev/tcp/127.0.0.1/6333'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      RAG_DISABLE_DOTENV: "1"
+      RAG_LOAD_TEST_ISOLATED: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - name: Journaled Qdrant batch indexing
+        run: python -m scripts.benchmark_knowledge_vector_batch --documents ${{ matrix.documents }} --out vector-batch.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: knowledge-vector-batch-${{ matrix.documents }}
+          path: vector-batch.json
           if-no-files-found: warn

@@ -194,6 +194,62 @@ class KnowledgeCatalog:
                 return None
             return {**self._record(row), "event_id": row["event_id"], "archived": bool(row["archived"])}
 
+    def next_index_batch(self, limit=32, max_bytes=64 * 1024 * 1024):
+        """Bounded pending-event snapshot; content is read separately by revision."""
+        if type(limit) is not int or not 1 <= limit <= 128 or max_bytes < MAX_CONTENT_BYTES:
+            raise ValueError("Invalid batch bounds")
+        with self._db() as db:
+            rows = db.execute("""
+                SELECT o.event_id,o.archived,v.*,length(b.content) AS content_bytes
+                FROM index_outbox o JOIN versions v
+                ON o.logical_key=v.logical_key AND o.revision=v.revision
+                JOIN blobs b ON b.digest=v.digest ORDER BY o.event_id LIMIT ?
+            """, (limit,)).fetchall()
+            events, total = [], 0
+            for row in rows:
+                total += 0 if row["archived"] else row["content_bytes"]
+                if total > max_bytes:
+                    break
+                events.append({**self._record(row), "event_id": row["event_id"],
+                               "archived": bool(row["archived"])})
+            return events
+
+    def complete_index_batch(self, events, receipts):
+        """Atomically record committed fingerprints and ACK only matching event IDs.
+
+        A newer coalesced event must never be acknowledged by an older batch.
+        Called only after the journaled sink has committed successfully.
+        """
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            acknowledged = 0
+            for event in events:
+                key = event["logical_key"]
+                current = db.execute("""
+                    SELECT o.revision,o.archived,v.digest FROM index_outbox o JOIN versions v
+                    ON o.logical_key=v.logical_key AND o.revision=v.revision
+                    WHERE o.event_id=? AND o.logical_key=?
+                """, (event["event_id"], key)).fetchone()
+                if current is None:
+                    continue
+                if (current["revision"], bool(current["archived"]), current["digest"]) != (
+                        event["revision"], event["archived"], event["sha256"]):
+                    raise RuntimeError("Batch receipt does not match pending event")
+                if event["archived"]:
+                    db.execute("DELETE FROM index_receipts WHERE logical_key=?", (key,))
+                else:
+                    count, fingerprint = receipts[key]
+                    if count <= 0 or not fingerprint:
+                        raise ValueError("Missing batch index receipt")
+                    db.execute("""
+                        INSERT INTO index_receipts VALUES (?,?,?,?,?)
+                        ON CONFLICT(logical_key) DO UPDATE SET revision=excluded.revision,
+                        digest=excluded.digest, chunk_count=excluded.chunk_count, fingerprint=excluded.fingerprint
+                    """, (key, event["revision"], event["sha256"], count, fingerprint))
+                db.execute("DELETE FROM index_outbox WHERE event_id=?", (event["event_id"],))
+                acknowledged += 1
+            return acknowledged
+
     def acknowledge_index_event(self, event_id):
         """Compare-and-delete: a concurrent newer event must remain pending."""
         with self._db() as db:

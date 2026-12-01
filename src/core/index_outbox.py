@@ -59,3 +59,23 @@ class IndexOutboxWorker:
                 self.catalog.acknowledge_index_event(event["event_id"])
                 processed += 1
         return processed
+
+
+    def drain_batch(self, limit=1000, batch_size=32):
+        """Opt-in batch sink, retaining at-least-once delivery and owner lock."""
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Invalid drain limit")
+        if type(batch_size) is not int or not 1 <= batch_size <= 128:
+            raise ValueError("Invalid batch size")
+        processed = 0
+        with consumer_lock(self.catalog.root / ".index-consumer.lock"):
+            while processed < limit:
+                events = self.catalog.next_index_batch(min(batch_size, limit - processed))
+                if not events:
+                    break
+                payloads = [(event, None if event["archived"] else self.catalog.read(
+                    event["logical_key"], event["revision"])) for event in events]
+                receipts = self.sink.apply_batch(payloads)
+                self.catalog.complete_index_batch(events, receipts)
+                processed += len(events)
+        return processed
