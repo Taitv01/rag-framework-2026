@@ -107,11 +107,34 @@ def test_rollback_keeps_pending_event(indexed_catalog, monkeypatch):
 
 def test_unsupported_and_target_binding(indexed_catalog):
     catalog, sink, rag = indexed_catalog
-    catalog.put("bad.pdf", b"not text")
-    with pytest.raises(ValueError, match="Only UTF-8"):
+    catalog.put("bad.bin", b"not text")
+    with pytest.raises(ValueError, match="Unsupported catalog document format"):
         IndexOutboxWorker(catalog, sink).drain()
     assert catalog.pending_index_count() == 1
     assert rag.vector_store.count() == 0
     with pytest.raises(ValueError, match="different index target"):
         catalog.bind_index_target("another-target")
     assert KnowledgeCatalog(catalog.root).catalog_id == catalog.catalog_id
+
+
+def test_multiformat_ingestion_and_replay(indexed_catalog):
+    from src.core.knowledge_ingestion import ingest_document
+
+    catalog, sink, rag = indexed_catalog
+    worker = IndexOutboxWorker(catalog, sink)
+    key = "reports/finance.csv"
+    first = ingest_document(catalog, key, "chỉ tiêu,giá trị\ndoanh thu,100\nlợi nhuận,20".encode())
+    assert first["category"] == "báo_cáo_tài_chính"
+    assert worker.drain() == 1
+    assert rag.vector_store.count() == 2
+    assert ingest_document(catalog, key, catalog.read(key)) == first
+    assert worker.drain() == 0
+    second = ingest_document(catalog, key, "chỉ tiêu,giá trị\ndoanh thu,200".encode())
+    assert second["revision"] == 2
+    assert worker.drain() == 1
+    docs = rag.retrieve("doanh thu", filter={"source_root": sink.namespace, "catalog_key": key})
+    assert len(docs) == 1 and docs[0].metadata["row_number"] == 1
+    assert docs[0].metadata["catalog_revision"] == 2
+    assert "200" in docs[0].page_content
+    assert rag.vector_store.count() == 1
+    assert sink.reconcile()["queued"] == 0

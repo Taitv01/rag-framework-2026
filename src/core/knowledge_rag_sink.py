@@ -3,13 +3,12 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import PurePosixPath
 
-from langchain_core.documents import Document
-
 from src.core.index_outbox import consumer_lock
+from src.core.knowledge_ingestion import extract_catalog_documents
 
 
 class AdvancedRAGCatalogSink:
-    """Single-owner, text-only bridge; stable identity and atomic replacement.
+    """Single-owner, multi-format bridge; stable identity and atomic replacement.
 
     All writes to the reserved catalog namespace must go through this worker.
     The target must have an active Qdrant journal and hybrid retrieval.
@@ -35,13 +34,9 @@ class AdvancedRAGCatalogSink:
 
     def replace(self, event, content):
         key = event["logical_key"]
-        if PurePosixPath(key).suffix.lower() not in (".txt", ".text", ".md", ".markdown"):
-            raise ValueError("Only UTF-8 text/Markdown is supported by this adapter")
         if sha256(content).hexdigest() != event["sha256"]:
             raise ValueError("Content digest mismatch")
-        text = content.decode("utf-8-sig")
-        if not text.strip():
-            raise ValueError("Empty documents cannot be indexed")
+        docs = extract_catalog_documents(key, content)
         identity = self._identity(key)
         metadata = {
             **identity,
@@ -55,8 +50,9 @@ class AdvancedRAGCatalogSink:
         }
         # Use the existing transactional replacement API without temporary-file
         # timestamps or user metadata overriding reserved identity fields.
-        self.rag._index_prepared([Document(page_content=text, metadata=metadata)],
-                                 replaced=[identity])
+        for doc in docs:
+            doc.metadata.update(metadata)
+        self.rag._index_prepared(docs, replaced=[identity])
 
     def remove(self, event):
         self.rag.delete_documents(self._identity(event["logical_key"]))
