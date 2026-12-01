@@ -4,6 +4,14 @@ on:
   pull_request:
     paths:
       - "src/core/intelligent_router.py"
+      - "src/core/knowledge_domain_router.py"
+      - "src/core/knowledge_rag_sink.py"
+      - "src/core/knowledge_catalog.py"
+      - "src/core/index_outbox.py"
+      - "src/rag/advanced_rag.py"
+      - "src/core/retriever.py"
+      - "src/core/vector_store.py"
+      - "tests/test_knowledge_domain_router.py"
       - "src/core/adaptive_hybrid.py"
       - "scripts/benchmark_router_intent.py"
       - "tests/test_intelligent_router.py"
@@ -38,4 +46,38 @@ jobs:
         with:
           name: router-intent-acceptance
           path: router-intent.json
+          if-no-files-found: warn
+
+  domain:
+    needs: intent
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      qdrant:
+        image: qdrant/qdrant:latest
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c ':> /dev/tcp/127.0.0.1/6333'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      RAG_DISABLE_DOTENV: "1"
+      QDRANT_TEST_URL: http://127.0.0.1:6333
+      RAG_REQUIRE_LIBRARY_QDRANT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - run: python -m pytest -v tests/test_knowledge_domain_router.py --junitxml=domain-results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-domain-acceptance
+          path: domain-results.xml
           if-no-files-found: warn
