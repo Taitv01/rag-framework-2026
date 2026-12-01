@@ -63,6 +63,16 @@ class KnowledgeCatalog:
                     SELECT logical_key,revision,archived FROM documents
                 """)
 
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS index_receipts (
+                    logical_key TEXT PRIMARY KEY REFERENCES documents(logical_key),
+                    revision INTEGER NOT NULL,
+                    digest TEXT NOT NULL,
+                    chunk_count INTEGER NOT NULL CHECK(chunk_count > 0),
+                    fingerprint TEXT NOT NULL
+                )
+            """)
+
     @contextmanager
     def _db(self):
         db = sqlite3.connect(self.path, timeout=30)
@@ -202,7 +212,27 @@ class KnowledgeCatalog:
             if target != identity:
                 raise ValueError("Catalog already bound to a different index target")
 
-    def reconcile_index_state(self, observed):
+    def record_index_receipt(self, event, chunk_count, fingerprint):
+        """Record committed index completeness only if the event is still current."""
+        if chunk_count <= 0:
+            raise ValueError("Cannot acknowledge an empty active index")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("""
+                SELECT revision,archived FROM index_outbox WHERE event_id=? AND logical_key=?
+            """, (event["event_id"], event["logical_key"])).fetchone()
+            if current is None:
+                return False
+            if current["archived"] or current["revision"] != event["revision"]:
+                raise RuntimeError("Index receipt does not match pending event")
+            db.execute("""
+                INSERT INTO index_receipts VALUES (?,?,?,?,?)
+                ON CONFLICT(logical_key) DO UPDATE SET revision=excluded.revision,
+                digest=excluded.digest, chunk_count=excluded.chunk_count, fingerprint=excluded.fingerprint
+            """, (event["logical_key"], event["revision"], event["sha256"], chunk_count, fingerprint))
+            return True
+
+    def reconcile_index_state(self, observed, fingerprints=None):
         """Queue missing/stale desired states; report orphans without deleting them.
 
         observed maps logical keys to sets of (revision, digest) from the index.
@@ -214,11 +244,19 @@ class KnowledgeCatalog:
                 SELECT d.logical_key,d.revision,d.archived,v.digest FROM documents d
                 JOIN versions v ON d.logical_key=v.logical_key AND d.revision=v.revision
             """).fetchall()
+            receipts = {row["logical_key"]: row for row in db.execute("SELECT * FROM index_receipts")}
             queued = 0
             for row in rows:
                 key = row["logical_key"]
                 expected = set() if row["archived"] else {(row["revision"], row["digest"])}
-                if observed.get(key, set()) == expected:
+                complete = True
+                if fingerprints is not None and not row["archived"]:
+                    receipt = receipts.get(key)
+                    complete = (receipt is not None
+                                and receipt["revision"] == row["revision"]
+                                and receipt["digest"] == row["digest"]
+                                and fingerprints.get(key) == (receipt["chunk_count"], receipt["fingerprint"]))
+                if observed.get(key, set()) == expected and complete:
                     continue
                 if not db.execute("SELECT 1 FROM index_outbox WHERE logical_key=?", (key,)).fetchone():
                     self._enqueue(db, key, row["revision"], row["archived"])

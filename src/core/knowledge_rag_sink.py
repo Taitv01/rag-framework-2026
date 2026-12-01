@@ -1,6 +1,7 @@
 """Opt-in bridge from a durable knowledge catalog to journaled AdvancedRAG."""
 from collections import defaultdict
 from hashlib import sha256
+import json
 from pathlib import PurePosixPath
 
 from src.core.index_outbox import consumer_lock
@@ -52,7 +53,14 @@ class AdvancedRAGCatalogSink:
         # timestamps or user metadata overriding reserved identity fields.
         for doc in docs:
             doc.metadata.update(metadata)
-        self.rag._index_prepared(docs, replaced=[identity])
+        # Serialize with other ingestion until the committed generation is measured.
+        with self.rag._ingest_lock:
+            self.rag._index_prepared(docs, replaced=[identity])
+            with self.rag._index_lock.read():
+                _, points = self._snapshot(
+                    doc for doc in self.rag._chunks if doc.metadata.get("catalog_key") == key)
+                count, fingerprint = self._fingerprints(points).get(key, (0, ""))
+            self.catalog.record_index_receipt(event, count, fingerprint)
 
     def remove(self, event):
         self.rag.delete_documents(self._identity(event["logical_key"]))
@@ -74,6 +82,15 @@ class AdvancedRAGCatalogSink:
                                 meta.get("catalog_sha256"))
         return dict(state), points
 
+    @staticmethod
+    def _fingerprints(points):
+        groups = defaultdict(list)
+        for chunk_id, (text, key, revision, digest) in points.items():
+            groups[key].append((chunk_id, sha256(text.encode("utf-8")).hexdigest(), revision, digest))
+        return {key: (len(rows), sha256(json.dumps(sorted(rows), separators=(",", ":"),
+                                                    ensure_ascii=False).encode("utf-8")).hexdigest())
+                for key, rows in groups.items()}
+
     def reconcile(self):
         """Detect catalog drift; enqueue missing/stale revisions, never delete orphans.
 
@@ -87,4 +104,4 @@ class AdvancedRAGCatalogSink:
                 _, persisted = self._snapshot(self.rag.vector_store.get_all_documents())
                 if memory != persisted:
                     raise RuntimeError("Catalog index memory/vector divergence; recover index first")
-            return self.catalog.reconcile_index_state(state)
+            return self.catalog.reconcile_index_state(state, self._fingerprints(memory))

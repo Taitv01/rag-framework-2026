@@ -8,6 +8,8 @@ on:
       - "src/core/index_outbox.py"
       - "src/core/knowledge_rag_sink.py"
       - "src/core/knowledge_ingestion.py"
+      - "src/core/knowledge_recovery.py"
+      - "tests/test_knowledge_recovery.py"
       - "src/core/document_loader.py"
       - "src/core/library_manager.py"
       - "tests/test_knowledge_ingestion.py"
@@ -47,4 +49,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev,api,qdrant,monitoring]"
-      - run: python -m pytest -v tests/test_knowledge_catalog.py tests/test_index_outbox.py tests/test_knowledge_rag_sink.py tests/test_knowledge_ingestion.py
+      - run: python -m pytest -v tests/test_knowledge_catalog.py tests/test_index_outbox.py tests/test_knowledge_rag_sink.py tests/test_knowledge_ingestion.py tests/test_knowledge_recovery.py

@@ -138,3 +138,20 @@ def test_multiformat_ingestion_and_replay(indexed_catalog):
     assert "200" in docs[0].page_content
     assert rag.vector_store.count() == 1
     assert sink.reconcile()["queued"] == 0
+
+
+def test_partial_chunk_loss_reconciliation(indexed_catalog):
+    catalog, sink, rag = indexed_catalog
+    worker = IndexOutboxWorker(catalog, sink)
+    key = "report.csv"
+    catalog.put(key, b"name,value\na,1\nb,2")
+    assert worker.drain() == 1
+    assert rag.vector_store.count() == 2
+    assert sink.reconcile()["queued"] == 0
+    # Simulate committed loss in both memory and vector index, same revision.
+    assert rag.delete_documents({"source_root": sink.namespace, "row_number": 1}) == 1
+    assert rag.vector_store.count() == 1
+    assert sink.reconcile()["queued"] == 1
+    assert worker.drain() == 1
+    assert rag.vector_store.count() == 2
+    assert sink.reconcile()["queued"] == 0
