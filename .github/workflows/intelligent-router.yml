@@ -5,6 +5,11 @@ on:
     paths:
       - "src/core/intelligent_router.py"
       - "src/core/knowledge_domain_router.py"
+      - "src/core/intelligent_retrieval_router.py"
+      - "tests/test_intelligent_retrieval_router.py"
+      - "scripts/benchmark_router_retrieval.py"
+      - "scripts/compare_operations_challenge.py"
+      - "scripts/benchmark_real_concurrency.py"
       - "src/core/knowledge_rag_sink.py"
       - "src/core/knowledge_catalog.py"
       - "src/core/index_outbox.py"
@@ -74,10 +79,55 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev,api,qdrant,monitoring]"
-      - run: python -m pytest -v tests/test_knowledge_domain_router.py --junitxml=domain-results.xml
+      - run: python -m pytest -v tests/test_knowledge_domain_router.py tests/test_intelligent_retrieval_router.py --junitxml=domain-results.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: router-domain-acceptance
           path: domain-results.xml
+          if-no-files-found: warn
+
+  retrieval-real:
+    needs: domain
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      qdrant:
+        image: qdrant/qdrant:latest
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c ':> /dev/tcp/127.0.0.1/6333'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      RAG_DISABLE_DOTENV: "1"
+      RAG_LOAD_TEST_ISOLATED: "1"
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "1"
+      TOKENIZERS_PARALLELISM: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[local-models,qdrant]"
+      - uses: actions/cache@v4
+        with:
+          path: .cache/huggingface
+          key: hf-bge-m3-v1
+      - run: python -m scripts.benchmark_router_retrieval --out router-retrieval-real.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-retrieval-real
+          path: router-retrieval-real.json
           if-no-files-found: warn

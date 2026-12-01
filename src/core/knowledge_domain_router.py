@@ -112,8 +112,14 @@ class KnowledgeDomainRouter:
                          requested_catalogs=requested_catalogs, k=k)
         if plan.intent.requires_review:
             return RoutedResult(plan, ())
+        return RoutedResult(plan, self._retrieve_scoped(query, plan, k=k, use_hybrid=True))
+
+    def _retrieve_scoped(self, query, plan, *, k, use_hybrid):
+        """Internal helper: only accept plans freshly made by the trusted router."""
         namespaces = tuple(self._routes[route_id].namespace for route_id in plan.selected)
-        docs = tuple(self._rag.retrieve(query, k=k, use_hybrid=True, use_reranking=False,
+        if not namespaces or plan.intent.requires_review or type(k) is not int or not 1 <= k <= 50:
+            raise ValueError("Invalid internal retrieval plan")
+        docs = tuple(self._rag.retrieve(query, k=k, use_hybrid=use_hybrid, use_reranking=False,
                                         filter={"source_root": list(namespaces)}))
         # Fail closed on any unexpected returned passage; never return a partial
         # response after detecting a scope breach. The backend itself is trusted.
@@ -123,4 +129,4 @@ class KnowledgeDomainRouter:
                 or not (doc.metadata or {}).get("catalog_key")
                 for doc in docs):
             raise RuntimeError("Catalog retrieval scope violation")
-        return RoutedResult(plan, docs)
+        return docs
