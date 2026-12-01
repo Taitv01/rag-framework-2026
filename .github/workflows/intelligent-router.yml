@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "src/core/intelligent_router.py"
+      - "src/core/model_selection_router.py"
+      - "tests/test_model_selection_router.py"
+      - "scripts/benchmark_model_policy.py"
       - "src/core/knowledge_domain_router.py"
       - "src/core/intelligent_retrieval_router.py"
       - "tests/test_intelligent_retrieval_router.py"
@@ -130,4 +133,27 @@ jobs:
         with:
           name: router-retrieval-real
           path: router-retrieval-real.json
+          if-no-files-found: warn
+
+  model-policy:
+    needs: intent
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RAG_DISABLE_DOTENV: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - run: python -m pytest -v tests/test_model_selection_router.py
+      - run: python -m scripts.benchmark_model_policy --out router-model-policy.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-model-policy
+          path: router-model-policy.json
           if-no-files-found: warn
