@@ -1,0 +1,7 @@
+# Intelligent Router 2.0.1 — advisory intent foundation
+
+ea8385a: Knowledge Library acceptance 8/8 jobs, 33 tests; real BGE-M3 serial/batch quality equal (32 questions, recall@5 and evidence recall 1.0, MRR .96354, NDCG .96782); 256-document scale 37.249s vs 9.321s; peak RSS 2.424 vs 2.470 GB; all non-security workflows passed. Security failed.
+
+New opt-in pure classifier: Vietnamese/English accent-folded bounded phrase matching, task type, ranked multi-domain hints, complexity, existing adaptive hybrid plan, possible mutation review signal. No external inference, no query rewrite, no access grants, no tool execution, no automatic catalog filters, model selection or API integration. Domain labels are advisory semantic aliases, not existing catalog IDs. Unknown domain returns empty tuple. Action detection is limited and not an authorization/security gate; all plans are read-only data. No calibrated confidence.
+
+Authored 32 intent cases plus parity on existing 32 operations queries; report exact task/domain/review match and p95 planning time. Require all authored labels and adaptive parity; this is regression coverage, not independent generalization benchmark. Tests cover Unicode, bounded inputs, immutable plan and absence of permission/execute fields. Next: authorized catalog registry and safe broad fallback, then retrieval strategy and model policy. No default behavior changes. Security, OCR, retry/DLQ and Qdrant compatibility remain open; no master merge.

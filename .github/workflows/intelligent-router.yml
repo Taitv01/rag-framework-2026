@@ -1,0 +1,41 @@
+name: Intelligent Router acceptance
+
+on:
+  pull_request:
+    paths:
+      - "src/core/intelligent_router.py"
+      - "src/core/adaptive_hybrid.py"
+      - "scripts/benchmark_router_intent.py"
+      - "tests/test_intelligent_router.py"
+      - "evals/router_intent/**"
+      - "evals/operations_vi/**"
+      - "src/evaluation/**"
+      - "pyproject.toml"
+      - ".github/workflows/intelligent-router.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  intent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RAG_DISABLE_DOTENV: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - run: python -m pytest -v tests/test_intelligent_router.py tests/test_adaptive_hybrid.py
+      - run: python -m scripts.benchmark_router_intent --out router-intent.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-intent-acceptance
+          path: router-intent.json
+          if-no-files-found: warn
