@@ -155,3 +155,61 @@ def test_partial_chunk_loss_reconciliation(indexed_catalog):
     assert worker.drain() == 1
     assert rag.vector_store.count() == 2
     assert sink.reconcile()["queued"] == 0
+
+
+def test_restore_and_rebuild_lost_vector_index(monkeypatch, tmp_path):
+    from src.core.knowledge_recovery import backup_catalog, restore_catalog
+
+    url = os.getenv("QDRANT_TEST_URL")
+    if not url:
+        if os.getenv("RAG_REQUIRE_LIBRARY_QDRANT") == "1":
+            pytest.fail("Qdrant acceptance service is required")
+        pytest.skip("requires isolated Qdrant service")
+    monkeypatch.setenv("RAG_BM25_ENGINE", "compact_prefix")
+    wrapper = DocumentCachedEmbeddings(HashEmbeddings(dim=64))
+    manager = SimpleNamespace(embeddings=wrapper, embed_documents=wrapper.embed_documents,
+                              embed_query=wrapper.embed_query)
+    monkeypatch.setattr("src.rag.advanced_rag.EmbeddingsManager", lambda **_: manager)
+    name = "knowledge_restore_" + uuid.uuid4().hex
+
+    def open_rag():
+        return AdvancedRAG(vector_store_provider="qdrant", collection_name=name, vector_store_url=url,
+                           transaction_journal_path=str(tmp_path / "undo.sqlite3"),
+                           use_hybrid=True, use_reranking=False, use_document_cards=False,
+                           use_graph=False, use_parent_context=False, use_cache=False)
+
+    catalog = KnowledgeCatalog(tmp_path / "catalog")
+    rag = open_rag()
+    try:
+        sink = AdvancedRAGCatalogSink(catalog, rag)
+        catalog.put("a.txt", b"committed alpha")
+        catalog.put("archived.txt", b"archive me")
+        IndexOutboxWorker(catalog, sink).drain()
+        catalog.archive("archived.txt")
+        catalog.put("pending.txt", b"pending beta")
+        backup_catalog(catalog, tmp_path / "snapshot.sqlite3")
+        # Model total collection loss on the isolated server, after writes stop.
+        rag.vector_store.store.client.delete_collection(name)
+    finally:
+        rag.close_transaction_journal()
+        rag.vector_store.close()
+    restored = restore_catalog(tmp_path / "snapshot.sqlite3", tmp_path / "restored")
+    rag = open_rag()
+    try:
+        sink = AdvancedRAGCatalogSink(restored, rag)
+        assert sink.reconcile()["queued"] == 1
+        assert restored.pending_index_count() == 3
+        assert IndexOutboxWorker(restored, sink).drain() == 3
+        assert rag.vector_store.count() == 2
+        for key, query in (("a.txt", "alpha"), ("pending.txt", "beta")):
+            docs = rag.retrieve(query, filter={"source_root": sink.namespace, "catalog_key": key})
+            assert len(docs) == 1 and query in docs[0].page_content
+        assert rag.retrieve("archive", filter={"source_root": sink.namespace,
+                                              "catalog_key": "archived.txt"}) == []
+        assert sink.reconcile() == {"queued": 0, "orphan_keys": []}
+    finally:
+        try:
+            rag.vector_store.store.client.delete_collection(name)
+        finally:
+            rag.close_transaction_journal()
+            rag.vector_store.close()
