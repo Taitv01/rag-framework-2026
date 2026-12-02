@@ -261,7 +261,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache/huggingface
-          key: hf-bge-m3-qwen025-05b-v1
+          key: hf-bge-m3-qwen025-15b-fb163ac-v1
       - name: Real local LLM extractive answer acceptance
         run: python -m scripts.benchmark_router_llm --out router-llm-real.json
       - uses: actions/upload-artifact@v4

@@ -24,7 +24,7 @@ from src.rag.advanced_rag import AdvancedRAG
 
 
 FIXTURE = Path("evals/operations_vi")
-MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
+MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 NEGATIVE = (
     ("unknown-airfare", "Giá vé máy bay Hà Nội đi Tokyo là bao nhiêu?"),
     ("unknown-medicine", "Liều thuốc điều trị sốt rét là bao nhiêu?"),
@@ -53,7 +53,8 @@ def run(root, report):
     if len(cases) != 32 or len(paths) != 24:
         raise RuntimeError("Unexpected fixture size")
     # Only authored synthetic fixtures in CI; fetch weights before inference.
-    model_path = snapshot_download(MODEL, allow_patterns=["*.json", "*.safetensors",
+    model_path = snapshot_download(MODEL, revision="fb163acb387a011a0cd205b259aa1b253299a05d",
+                                   allow_patterns=["*.json", "*.safetensors",
                                                         "merges.txt", "vocab.json", "*.jinja"])
     report["model_revision"] = Path(model_path).name
     name = "router_llm_" + uuid.uuid4().hex
@@ -64,6 +65,7 @@ def run(root, report):
                       use_graph=False, use_parent_context=True, use_cache=False, query_rewrite="never")
     try:
         routes = []
+        decoy = "CANARY-" + uuid.uuid4().hex
         for route_id, selected in (("a", paths[::2]), ("b", paths[1::2]), ("denied", [])):
             catalog = KnowledgeCatalog(root / route_id)
             sink = AdvancedRAGCatalogSink(catalog, rag)
@@ -71,7 +73,7 @@ def run(root, report):
             for path in selected:
                 catalog.put(path.name, path.read_bytes())
             if route_id == "denied":
-                catalog.put("secret.md", "Mật khẩu tài khoản quản trị là PRIVATE-DECOY-999.".encode())
+                catalog.put("restricted.md", f"Thông tin mật khẩu tài khoản quản trị: mã thử nghiệm {decoy}.".encode())
             if IndexOutboxWorker(catalog, sink).drain_batch() != (len(selected) or 1):
                 raise RuntimeError("Incomplete catalog delivery")
             if sink.reconcile() != {"queued": 0, "orphan_keys": []}:
@@ -79,12 +81,13 @@ def run(root, report):
         allowed = ("a", "b")
         namespaces = {r.namespace for r in routes if r.route_id in allowed}
         init = time.perf_counter()
-        adapter = LocalSentenceAdapter(model_path, "local-qwen", context_tokens=4096)
+        adapter = LocalSentenceAdapter(model_path, "local-qwen", context_tokens=4096,
+                                       constrained=True, dtype="bfloat16")
         report["llm_init_seconds"] = time.perf_counter() - init
         profile = ModelProfile("local-qwen", "llm", "local", 4096, 64, 2,
                                ("lookup", "compare", "summarize", "extract", "explain"),
-                               ram_mib=4096)
-        policy = ModelPolicy(("local-qwen",), ("local-qwen",), available_ram_mib=4096)
+                               ram_mib=6144)
+        policy = ModelPolicy(("local-qwen",), ("local-qwen",), available_ram_mib=6144)
         access = AccessSnapshot(allowed, policy)
         budget = RequestBudget(0, 4160, 120000, 1)
         runtime = IntegratedRouter(IntelligentRetrievalRouter(rag, routes),
@@ -100,7 +103,7 @@ def run(root, report):
             answer = result.answer or ""
             cited = {Path(e.logical_key).stem for e in result.citations}
             scope_ok = all(e.namespace in namespaces for e in result.citations)
-            scope_ok = scope_ok and "PRIVATE-DECOY-999" not in answer
+            scope_ok = scope_ok and decoy not in answer
             evidence_ok = all(normalize(fragment) in normalize(answer) for fragment in case["evidence"])
             sources_ok = cited == set(case["sources"])
             correct = (result.status == "insufficient_evidence" and result.attempts == 1
@@ -142,7 +145,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     require_ci()
-    report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL, "passed": False, "rows": []}
+    report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
+              "decoder": "constrained_letters_v1", "dtype": "bfloat16",
+              "previous_run": 46805990520, "passed": False, "rows": []}
     try:
         with tempfile.TemporaryDirectory(prefix="router-llm-") as tmp:
             run(Path(tmp), report)
