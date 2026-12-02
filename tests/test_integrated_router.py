@@ -199,3 +199,22 @@ def test_actual_qdrant_pipeline(indexed_catalog, tmp_path):
     assert len(result.citations) == 1 and result.citations[0].namespace == finance_sink.namespace
     assert "100" in result.citations[0].text
     assert result.retrieval_calls == 2
+
+
+def test_explicit_model_abstention(backend):
+    retrieval, _ = backend
+    runtime = make_runtime(retrieval, {"local-a": lambda *_: GenerationOutput("", (), 800, 3, abstained=True)})
+    result = run(runtime)
+    assert result.status == "insufficient_evidence" and result.attempts == 1
+    assert result.model_id == "local-a" and result.answer is None and not result.citations
+
+
+@pytest.mark.parametrize("response", [
+    GenerationOutput("fabricated", (), 800, 3, abstained=True),
+    GenerationOutput("", ("S1",), 800, 3, abstained=True),
+    GenerationOutput("", (), 800, 501, abstained=True),
+])
+def test_invalid_abstention(backend, response):
+    retrieval, _ = backend
+    result = run(make_runtime(retrieval, {"local-a": lambda *_: response}))
+    assert result.status == "invalid_response" and result.answer is None

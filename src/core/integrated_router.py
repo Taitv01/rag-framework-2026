@@ -53,6 +53,7 @@ class GenerationOutput:
     citation_ids: tuple[str, ...]
     input_tokens: int
     output_tokens: int
+    abstained: bool = False
 
 
 @dataclass(frozen=True)
@@ -198,17 +199,19 @@ class IntegratedRouter:
                 session.finish(permit, "policy_error")
                 return result("policy_changed")
             if (not isinstance(response, GenerationOutput)
-                    or not isinstance(response.answer, str) or not response.answer.strip()
+                    or type(response.abstained) is not bool
+                    or not isinstance(response.answer, str)
                     or len(response.answer) > 1_000_000
                     or type(response.input_tokens) is not int
                     or not 1 <= response.input_tokens <= permit.input_tokens
                     or type(response.output_tokens) is not int
                     or not 1 <= response.output_tokens <= permit.max_output_tokens
                     or not isinstance(response.citation_ids, tuple)
-                    or not response.citation_ids
                     or len(response.citation_ids) > len(by_id)
                     or any(not isinstance(c, str) or c not in by_id for c in response.citation_ids)
-                    or len(set(response.citation_ids)) != len(response.citation_ids)):
+                    or len(set(response.citation_ids)) != len(response.citation_ids)
+                    or (response.abstained and (response.answer or response.citation_ids))
+                    or (not response.abstained and (not response.answer.strip() or not response.citation_ids))):
                 session.finish(permit, "invalid_response")
                 return result("invalid_response")
             session.finish(permit, "success")
@@ -217,5 +220,7 @@ class IntegratedRouter:
             # Recheck authorization before releasing evidence or answer.
             if access() != initial:
                 return result("policy_changed")
+            if response.abstained:
+                return result("insufficient_evidence", model_id=permit.profile_id)
             return result("success", response.answer, tuple(by_id[c] for c in response.citation_ids),
                           permit.profile_id)
