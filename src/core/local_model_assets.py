@@ -4,6 +4,8 @@ This rejects unexpected executable/configuration files and untrusted links.
 It does NOT establish upstream authenticity: operators must independently
 verify the pinned snapshot and protect the cache from writes during loading.
 """
+import hashlib
+import hmac
 import json
 from pathlib import Path
 import re
@@ -70,3 +72,18 @@ def verified_local_assets(model_dir):
     elif weights != {"model.safetensors"}:
         raise ValueError("Missing safetensors shard index")
     return path
+
+
+def verify_weight_digest(model_dir, expected):
+    """Verify the exact published single-file weights before local loading."""
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("Invalid expected weight digest")
+    path = verified_local_assets(model_dir)
+    weight = path / "model.safetensors"
+    if not weight.is_file() or (path / "model.safetensors.index.json").exists():
+        raise ValueError("Expected single-file weights")
+    with weight.open("rb") as handle:
+        actual = hashlib.file_digest(handle, "sha256").hexdigest()
+    if not hmac.compare_digest(actual, expected):
+        raise ValueError("Model weight digest mismatch")
+    return actual

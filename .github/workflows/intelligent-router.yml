@@ -11,6 +11,8 @@ on:
       - "src/core/pointwise_sentence_adapter.py"
       - "src/core/semantic_evidence_adapter.py"
       - "src/core/local_model_assets.py"
+      - "src/core/answerability_evidence_adapter.py"
+      - "tests/test_answerability_evidence_adapter.py"
       - "tests/test_local_model_assets.py"
       - "evals/evidence_holdout_v1/**"
       - "tests/test_semantic_evidence_adapter.py"
@@ -226,7 +228,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev,api,qdrant,monitoring]"
       - name: Integrated router contract and scope acceptance
-        run: python -m pytest -v tests/test_integrated_router.py tests/test_local_sentence_adapter.py tests/test_pointwise_sentence_adapter.py tests/test_aggregate_router_llm.py tests/test_semantic_evidence_adapter.py tests/test_local_model_assets.py --junitxml=integrated-router.xml
+        run: python -m pytest -v tests/test_integrated_router.py tests/test_local_sentence_adapter.py tests/test_pointwise_sentence_adapter.py tests/test_aggregate_router_llm.py tests/test_semantic_evidence_adapter.py tests/test_local_model_assets.py tests/test_answerability_evidence_adapter.py --junitxml=integrated-router.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -277,7 +279,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache/huggingface
-          key: router-model-cache-v2
+          key: router-model-cache-v3
       - name: Real local semantic extractive answer acceptance
         run: python -u -m scripts.benchmark_router_llm --dataset ${{ matrix.dataset }} --shard ${{ matrix.shard }} --out router-llm-shard-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v4

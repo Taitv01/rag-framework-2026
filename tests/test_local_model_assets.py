@@ -1,9 +1,10 @@
 """Local model assets must be constrained before loading."""
+import hashlib
 import json
 
 import pytest
 
-from src.core.local_model_assets import verified_local_assets
+from src.core.local_model_assets import verified_local_assets, verify_weight_digest
 
 
 def make_assets(path):
@@ -57,3 +58,12 @@ def test_invalid_weight_index(tmp_path):
     (path / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"layer": "../outside"}}))
     with pytest.raises(ValueError, match="index"):
         verified_local_assets(path)
+
+
+def test_weight_digest_rejects_modified_bytes(tmp_path):
+    path = make_assets(tmp_path / "model")
+    expected = hashlib.sha256(b"fixture").hexdigest()
+    assert verify_weight_digest(path, expected) == expected
+    (path / "model.safetensors").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="digest mismatch"):
+        verify_weight_digest(path, expected)

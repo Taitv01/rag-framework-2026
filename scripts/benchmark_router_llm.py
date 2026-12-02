@@ -18,7 +18,10 @@ from src.core.knowledge_catalog import KnowledgeCatalog
 from src.core.knowledge_domain_router import CatalogRoute
 from src.core.knowledge_rag_sink import AdvancedRAGCatalogSink
 from src.core.semantic_evidence_adapter import (
-    SemanticEvidenceAdapter, MODEL, REVISION, DECODER, PROFILE, MAX_AGGREGATE_TOKENS,
+    MODEL, REVISION, PROFILE, MAX_AGGREGATE_TOKENS,
+)
+from src.core.answerability_evidence_adapter import (
+    AnswerabilityEvidenceAdapter, QA_MODEL, QA_REVISION, DECODER,
 )
 from src.core.model_selection_router import ModelPolicy, ModelProfile, ModelSelector
 from src.rag.advanced_rag import AdvancedRAG
@@ -88,6 +91,13 @@ def run(root, report, out, shard, shards, dataset):
     report["model_revision"] = Path(model_path).name
     if report["model_revision"] != REVISION:
         raise RuntimeError("Unexpected model revision")
+    reader_path = snapshot_download(QA_MODEL, revision="a5fab9908c8d856e8c583fd41ba6d92444e46477",
+                                    allow_patterns=["config.json", "tokenizer.json", "tokenizer_config.json",
+                                                    "special_tokens_map.json", "model.safetensors",
+                                                    "sentencepiece.bpe.model"])
+    report["reader_revision"] = Path(reader_path).name
+    if report["reader_revision"] != QA_REVISION:
+        raise RuntimeError("Unexpected reader revision")
     name = "router_llm_" + uuid.uuid4().hex
     rag = AdvancedRAG(embedding_model="BAAI/bge-m3", embedding_device="cpu",
                       vector_store_provider="qdrant", vector_store_url="http://127.0.0.1:6333",
@@ -113,13 +123,17 @@ def run(root, report, out, shard, shards, dataset):
         namespaces = {r.namespace for r in routes if r.route_id in allowed}
         init = time.perf_counter()
         dev = [json.loads(line) for line in CALIBRATION.read_text(encoding="utf-8").splitlines() if line.strip()]
-        adapter = SemanticEvidenceAdapter(model_path, PROFILE, dev)
+        development = [json.loads(line) for line in Path("evals/evidence_calibration/rewrite-dev.jsonl")
+                       .read_text(encoding="utf-8").splitlines() if line.strip()]
+        adapter = AnswerabilityEvidenceAdapter(model_path, reader_path, PROFILE, dev, development)
+        report["reranker_weight_sha256"] = adapter.reranker_digest
+        report["reader_weight_sha256"] = adapter.reader.weight_digest
         report["calibration"] = adapter.calibration
         report["llm_init_seconds"] = time.perf_counter() - init
         profile = ModelProfile(PROFILE, "llm", "local", MAX_AGGREGATE_TOKENS, 64, 2,
                                ("lookup", "compare", "summarize", "extract", "explain"),
-                               ram_mib=6144)
-        policy = ModelPolicy((PROFILE,), (PROFILE,), available_ram_mib=6144)
+                               ram_mib=8192)
+        policy = ModelPolicy((PROFILE,), (PROFILE,), available_ram_mib=8192)
         access = AccessSnapshot(allowed, policy)
         budget = RequestBudget(0, MAX_AGGREGATE_TOKENS + 64, 120000, 1)
         runtime = IntegratedRouter(IntelligentRetrievalRouter(rag, routes),
@@ -180,7 +194,7 @@ def main():
     require_ci()
     report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
               "decoder": DECODER, "dtype": "float32",
-              "previous_run": 46850421455, "dataset": args.dataset, "shard": args.shard, "shards": args.shards,
+              "previous_run": 46857902162, "dataset": args.dataset, "shard": args.shard, "shards": args.shards,
               "complete": False, "passed": False, "rows": []}
     try:
         with tempfile.TemporaryDirectory(prefix="router-llm-") as tmp:

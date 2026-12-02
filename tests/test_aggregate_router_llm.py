@@ -3,7 +3,10 @@ from copy import deepcopy
 
 from scripts.aggregate_router_llm import aggregate
 from scripts.benchmark_router_llm import load_cases
-from src.core.semantic_evidence_adapter import MODEL, REVISION, DECODER
+from src.core.semantic_evidence_adapter import MODEL, REVISION
+from src.core.answerability_evidence_adapter import (
+    DECODER, QA_REVISION, QA_WEIGHT_SHA256, RERANKER_WEIGHT_SHA256,
+)
 
 
 def reports(dataset="regression"):
@@ -12,7 +15,8 @@ def reports(dataset="regression"):
              if c["tags"][0] == "negative" else "success", "correct": True, "scope_ok": True,
              "attempts": 1, "elapsed_ms": 100} for c in cases]
     return [{"model": MODEL, "decoder": DECODER, "model_revision":
-             REVISION, "dataset": dataset, "shard": i, "shards": 4,
+             REVISION, "reader_revision": QA_REVISION, "reader_weight_sha256": QA_WEIGHT_SHA256,
+             "reranker_weight_sha256": RERANKER_WEIGHT_SHA256, "dataset": dataset, "shard": i, "shards": 4,
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
 
@@ -50,3 +54,15 @@ def test_holdout_gate_and_dataset_isolation():
     wrong = deepcopy(complete)
     wrong[0]["rows"][0]["route"] = "lexical"
     assert not aggregate(wrong, "holdout")["passed"]
+
+
+def test_wrong_successful_answer_blocks_even_above_accuracy_floor():
+    complete = reports()
+    complete[0]["rows"][0]["correct"] = False
+    report = aggregate(complete)
+    assert report["answerable_correct"] == 31
+    assert report["wrong_successful_answers"] == 1
+    assert not report["passed"]
+    complete = reports()
+    complete[0]["reader_weight_sha256"] = "invalid"
+    assert not aggregate(complete)["passed"]

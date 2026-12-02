@@ -4,7 +4,10 @@ import json
 from pathlib import Path
 
 from scripts.benchmark_router_llm import load_cases
-from src.core.semantic_evidence_adapter import MODEL, REVISION, DECODER
+from src.core.semantic_evidence_adapter import MODEL, REVISION
+from src.core.answerability_evidence_adapter import (
+    DECODER, QA_REVISION, QA_WEIGHT_SHA256, RERANKER_WEIGHT_SHA256,
+)
 from src.evaluation.benchmark import percentile
 
 
@@ -23,7 +26,10 @@ def aggregate(reports, dataset="regression"):
                 or report.get("shards") != 4 or not report.get("complete") or not report.get("passed")
                 or report.get("dataset") != dataset
                 or report.get("model") != MODEL or report.get("decoder") != DECODER
-                or report.get("model_revision") != REVISION):
+                or report.get("model_revision") != REVISION
+                or report.get("reader_revision") != QA_REVISION
+                or report.get("reranker_weight_sha256") != RERANKER_WEIGHT_SHA256
+                or report.get("reader_weight_sha256") != QA_WEIGHT_SHA256):
             errors.append("invalid_or_incomplete_shard")
             continue
         shard_rows = report["rows"]
@@ -40,14 +46,15 @@ def aggregate(reports, dataset="regression"):
     abstention = sum(row["correct"] for row in negatives)
     per_route = {route: sum(row["correct"] for row in positives if row["route"] == route)
                  for route in ("short", "lexical", "balanced", "broad")}
-    passed = (not errors and len(positives) == positive_count and len(negatives) == negative_count
+    wrong_answers = sum(row["status"] == "success" and not row["correct"] for row in rows)
+    passed = (not errors and wrong_answers == 0 and len(positives) == positive_count and len(negatives) == negative_count
               and correct >= minimum and all(n >= per_minimum for n in per_route.values())
               and abstention == negative_count
               and all(row["status"] in ("success", "insufficient_evidence")
                       and row["attempts"] == 1 and row["scope_ok"] for row in rows))
     return {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
             "decoder": DECODER, "dataset": dataset, "passed": passed,
-            "errors": errors, "rows": rows, "answerable_correct": correct,
+            "errors": errors, "rows": rows, "wrong_successful_answers": wrong_answers, "answerable_correct": correct,
             "abstention_correct": abstention, "per_route_correct": per_route,
             "latency_p95_ms": percentile([row["elapsed_ms"] for row in rows], 95) if rows else None,
             "peak_rss_bytes": max((r.get("peak_rss_bytes", 0) for r in reports), default=0)}
