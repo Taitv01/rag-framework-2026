@@ -30,14 +30,17 @@ class TimedLock:
     @contextmanager
     def measure(self, kind):
         start = time.perf_counter()
-        with getattr(self.inner, kind)():
-            acquired = time.perf_counter()
-            try:
-                yield
-            finally:
-                held = time.perf_counter()-acquired
-        with self.guard:
-            self.samples[kind].append(((acquired-start)*1000, held*1000))
+        try:
+            with getattr(self.inner, kind)():
+                acquired = time.perf_counter()
+                try:
+                    yield
+                finally:
+                    held = time.perf_counter()-acquired
+        finally:
+            if "acquired" in locals():
+                with self.guard:
+                    self.samples[kind].append(((acquired-start)*1000, held*1000))
 
     def read(self):
         return self.measure("read")
@@ -89,7 +92,7 @@ def instrument_writer(rag):
     return phases
 
 
-def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
+def run(size, mode, cycles=1, readers_per_cycle=80, workers=4, failure_report=None):
     require_ci()
     guarded = mode in ("guarded", "optimized")
     os.environ.update(RAG_BM25_ENGINE="compact_prefix" if mode == "optimized" else ("compact" if guarded else "legacy"),
@@ -108,6 +111,10 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
                               use_hybrid=True, use_reranking=False, use_document_cards=False,
                               use_graph=False, use_parent_context=False, use_cache=False)
         client = rag.vector_store.store.client
+        phase = "ingest"
+        lock = phases = None
+        failures = []
+        failure_guard = threading.Lock()
         try:
             start = time.perf_counter()
             rag.add_texts([f"Tai lieu nghien cuu ma {i}" for i in range(size)],
@@ -122,8 +129,16 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
             def read(i):
                 start = time.perf_counter()
                 source = f"base-{i % size}"
-                docs = rag.retrieve(f"Tai lieu nghien cuu ma {i % size}", k=5,
-                                    filter={"source": source})
+                try:
+                    docs = rag.retrieve(f"Tai lieu nghien cuu ma {i % size}", k=5,
+                                        filter={"source": source})
+                except Exception as exc:
+                    with failure_guard:
+                        if len(failures) < 32:
+                            failures.append({"operation": "read", "elapsed_ms": (time.perf_counter()-start)*1000,
+                                             "exception": type(exc).__name__,
+                                             "cause": type(exc.__cause__ or exc.__context__).__name__})
+                    raise
                 if not docs or any(d.metadata.get("source") != source for d in docs):
                     raise RuntimeError("Missing or cross-source read")
                 return (time.perf_counter()-start)*1000
@@ -145,6 +160,7 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
                 return timings
 
             start = time.perf_counter()
+            phase = "mixed_workload"
             reads, writes = [], []
             with ThreadPoolExecutor(max_workers=workers+1) as pool:
                 for cycle in range(cycles):
@@ -162,6 +178,7 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
                     reads.extend(f.result() for f in readers)
                     writes.extend(writer.result())
             elapsed = time.perf_counter()-start
+            phase = "final_integrity"
             if rag.num_chunks != size or client.count(collection_name, exact=True).count != size or rag.index_recovery_required:
                 raise RuntimeError("Final index integrity mismatch")
             return {"mode": mode, "chunks": size, "reads": len(reads), "upserts": len(writes),
@@ -170,6 +187,26 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4):
                     "read_p95_ms": float(np.percentile(reads, 95)),
                     "write_and_verify_p95_ms": float(np.percentile(writes, 95)),
                     "passed": True}
+        except Exception as exc:
+            if failure_report is not None:
+                details = {"mode": mode, "chunks": size, "workers": workers,
+                           "cycles": cycles, "readers_per_cycle": readers_per_cycle,
+                           "phase": phase, "exception": type(exc).__name__,
+                           "cause": type(exc.__cause__ or exc.__context__).__name__,
+                           "read_failures": failures, "passed": False}
+                if lock is not None:
+                    details["lock_timings"] = lock.report()
+                if phases is not None:
+                    details["writer_phases"] = phases.report()
+                try:
+                    info = client.get_collection(collection_name)
+                    details["collection_status"] = str(info.status)
+                    details["points_count"] = info.points_count
+                    details["indexed_vectors_count"] = info.indexed_vectors_count
+                except Exception as diagnostic_error:
+                    details["collection_probe_error"] = type(diagnostic_error).__name__
+                failure_report.append(details)
+            raise
         finally:
             try:
                 client.delete_collection(collection_name)
@@ -188,10 +225,11 @@ def main():
     parser.add_argument("--optimization-ab", action="store_true")
     args = parser.parse_args()
     require_ci()
-    report = {"scope": "synthetic_mixed_transaction_profile", "passed": False, "rows": []}
+    report = {"scope": "synthetic_mixed_transaction_profile", "passed": False, "rows": [], "failures": []}
     try:
         for mode in (("guarded", "optimized") if args.optimization_ab else ("legacy", "guarded")):
-            report["rows"].append(run(args.documents, mode, args.cycles, args.readers_per_cycle, args.workers))
+            report["rows"].append(run(args.documents, mode, args.cycles, args.readers_per_cycle, args.workers,
+                                      failure_report=report["failures"]))
         if args.optimization_ab:
             baseline, candidate = report["rows"]
             ratio = candidate["writer_phases"]["_refresh_retriever"]["total_ms"] / baseline["writer_phases"]["_refresh_retriever"]["total_ms"]

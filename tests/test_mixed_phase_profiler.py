@@ -40,3 +40,16 @@ def test_instrument_writer_keeps_collection_identity():
     assert rag.vector_store.config.collection_name == "mixed_test"
     assert rag._journal.commit() == "unchanged"
     assert profiler.report()["journal_commit"]["calls"] == 1
+
+
+def test_timed_lock_records_failed_hold():
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import pytest
+    from scripts.benchmark_mixed_read_write import TimedLock
+
+    lock = TimedLock(SimpleNamespace(read=nullcontext))
+    with pytest.raises(RuntimeError):
+        with lock.read():
+            raise RuntimeError("failed read")
+    assert lock.report()["read"]["samples"] == 1
