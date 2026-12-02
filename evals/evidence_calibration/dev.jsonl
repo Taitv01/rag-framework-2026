@@ -1,0 +1,18 @@
+{"route":"short","query":"giờ thư viện","sentence":"Thư viện mở cửa từ 8 giờ sáng.","relevant":true}
+{"route":"short","query":"giờ thư viện","sentence":"Thư viện có máy photocopy ở tầng hai.","relevant":false}
+{"route":"short","query":"phí gửi xe","sentence":"Phí gửi xe máy là 5 nghìn đồng.","relevant":true}
+{"route":"short","query":"phí gửi xe","sentence":"Bãi gửi xe nằm cạnh cổng trường.","relevant":false}
+{"route":"lexical","query":"LIB-104","sentence":"Thông báo LIB-104 quy định mở cửa đến 20 giờ.","relevant":true}
+{"route":"lexical","query":"LIB-104","sentence":"Thông báo LIB-140 quy định mở cửa đến 18 giờ.","relevant":false}
+{"route":"lexical","query":"MAP-210","sentence":"Phiếu MAP-210 hướng dẫn nhận bản đồ tại quầy.","relevant":true}
+{"route":"lexical","query":"MAP-210","sentence":"Phiếu MAP-201 hướng dẫn nhận vé tại quầy.","relevant":false}
+{"route":"balanced","query":"Bảo tàng đóng cửa vào thứ mấy?","sentence":"Bảo tàng nghỉ đón khách vào thứ Ba.","relevant":true}
+{"route":"balanced","query":"Bảo tàng đóng cửa vào thứ mấy?","sentence":"Bảo tàng có ba phòng trưng bày.","relevant":false}
+{"route":"balanced","query":"Từ bến xe đến công viên mất bao lâu?","sentence":"Xe buýt từ bến xe đến công viên mất khoảng 20 phút.","relevant":true}
+{"route":"balanced","query":"Từ bến xe đến công viên mất bao lâu?","sentence":"Bến xe bán vé tại cửa số 2.","relevant":false}
+{"route":"balanced","query":"Địa chỉ cửa hàng bán nhạc cụ ở đâu?","sentence":"Cửa hàng bán nhạc cụ có dịch vụ sửa đàn.","relevant":false}
+{"route":"balanced","query":"Số liên lạc của nhà hát là gì?","sentence":"Nhà hát tổ chức biểu diễn vào tối thứ Bảy.","relevant":false}
+{"route":"compare","query":"giờ mở cửa phòng đọc","sentence":"Phòng đọc mở cửa lúc 7 giờ sáng.","relevant":true}
+{"route":"compare","query":"giờ mở cửa phòng đọc","sentence":"Quầy sách mở cửa lúc 9 giờ sáng.","relevant":false}
+{"route":"compare","query":"giá vé người lớn","sentence":"Vé người lớn có giá 40 nghìn đồng.","relevant":true}
+{"route":"compare","query":"giá vé người lớn","sentence":"Vé trẻ em có giá 15 nghìn đồng.","relevant":false}

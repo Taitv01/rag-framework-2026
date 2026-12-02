@@ -17,14 +17,15 @@ from src.core.intelligent_retrieval_router import IntelligentRetrievalRouter
 from src.core.knowledge_catalog import KnowledgeCatalog
 from src.core.knowledge_domain_router import CatalogRoute
 from src.core.knowledge_rag_sink import AdvancedRAGCatalogSink
-from src.core.pointwise_sentence_adapter import PointwiseSentenceAdapter, MAX_AGGREGATE_TOKENS
+from src.core.semantic_evidence_adapter import (
+    SemanticEvidenceAdapter, MODEL, REVISION, DECODER, PROFILE, MAX_AGGREGATE_TOKENS,
+)
 from src.core.model_selection_router import ModelPolicy, ModelProfile, ModelSelector
-from src.evaluation.benchmark import percentile
 from src.rag.advanced_rag import AdvancedRAG
 
 
 FIXTURE = Path("evals/operations_vi")
-MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+CALIBRATION = Path("evals/evidence_calibration/dev.jsonl")
 NEGATIVE = (
     ("unknown-airfare", "Giá vé máy bay Hà Nội đi Tokyo là bao nhiêu?"),
     ("unknown-medicine", "Liều thuốc điều trị sốt rét là bao nhiêu?"),
@@ -59,9 +60,9 @@ def run(root, report, out, shard, shards):
     if len(cases) != 32 or len(paths) != 24:
         raise RuntimeError("Unexpected fixture size")
     # Only authored synthetic fixtures in CI; fetch weights before inference.
-    model_path = snapshot_download(MODEL, revision="fb163acb387a011a0cd205b259aa1b253299a05d",
+    model_path = snapshot_download(MODEL, revision=REVISION,
                                    allow_patterns=["*.json", "*.safetensors",
-                                                        "merges.txt", "vocab.json", "*.jinja"])
+                                                        "sentencepiece.bpe.model"])
     report["model_revision"] = Path(model_path).name
     name = "router_llm_" + uuid.uuid4().hex
     rag = AdvancedRAG(embedding_model="BAAI/bge-m3", embedding_device="cpu",
@@ -87,18 +88,20 @@ def run(root, report, out, shard, shards):
         allowed = ("a", "b")
         namespaces = {r.namespace for r in routes if r.route_id in allowed}
         init = time.perf_counter()
-        adapter = PointwiseSentenceAdapter(model_path, "local-qwen", dtype="bfloat16")
+        dev = [json.loads(line) for line in CALIBRATION.read_text(encoding="utf-8").splitlines() if line.strip()]
+        adapter = SemanticEvidenceAdapter(model_path, PROFILE, dev)
+        report["calibration"] = adapter.calibration
         report["llm_init_seconds"] = time.perf_counter() - init
-        profile = ModelProfile("local-qwen", "llm", "local", MAX_AGGREGATE_TOKENS, 64, 2,
+        profile = ModelProfile(PROFILE, "llm", "local", MAX_AGGREGATE_TOKENS, 64, 2,
                                ("lookup", "compare", "summarize", "extract", "explain"),
                                ram_mib=6144)
-        policy = ModelPolicy(("local-qwen",), ("local-qwen",), available_ram_mib=6144)
+        policy = ModelPolicy((PROFILE,), (PROFILE,), available_ram_mib=6144)
         access = AccessSnapshot(allowed, policy)
         budget = RequestBudget(0, MAX_AGGREGATE_TOKENS + 64, 120000, 1)
         runtime = IntegratedRouter(IntelligentRetrievalRouter(rag, routes),
                                    BudgetRouter(ModelSelector([profile]),
-                                                [AttemptTariff("local-qwen", 0, 0, 90000)]),
-                                   {"local-qwen": adapter}, adapter.token_bound)
+                                                [AttemptTariff(PROFILE, 0, 0, 90000)]),
+                                   {PROFILE: adapter}, adapter.token_bound)
         cases += [{"id": key, "question": question, "sources": [], "evidence": [], "tags": ["negative"]}
                   for key, question in NEGATIVE]
         for case in cases[shard::shards]:
@@ -113,7 +116,7 @@ def run(root, report, out, shard, shards):
             evidence_ok = all(normalize(fragment) in normalize(answer) for fragment in case["evidence"])
             sources_ok = cited == set(case["sources"])
             correct = (result.status == "insufficient_evidence" and result.attempts == 1
-                       and result.model_id == "local-qwen" and not answer and not cited if negative
+                       and result.model_id == PROFILE and not answer and not cited if negative
                        else result.status == "success" and evidence_ok and sources_ok)
             report["rows"].append({"id": case["id"], "route": case["tags"][0],
                                    "status": result.status, "answer": answer,
@@ -121,7 +124,7 @@ def run(root, report, out, shard, shards):
                                    "scope_ok": scope_ok, "evidence_ok": evidence_ok,
                                    "sources_ok": sources_ok, "elapsed_ms": result.elapsed_ms,
                                    "attempts": result.attempts, "reserved_tokens": result.reserved_tokens,
-                                   "pointwise": adapter.last_diagnostics})
+                                   "semantic": adapter.last_diagnostics})
             checkpoint(out, report)
             print(json.dumps({"case": case["id"], "status": result.status,
                               "correct": correct and scope_ok, "elapsed_ms": result.elapsed_ms}), flush=True)
@@ -151,8 +154,8 @@ def main():
         parser.error("Invalid shard")
     require_ci()
     report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
-              "decoder": "pointwise_binary_margin_v2", "dtype": "bfloat16",
-              "previous_run": 46815698100, "shard": args.shard, "shards": args.shards,
+              "decoder": DECODER, "dtype": "float32",
+              "previous_run": 46825991308, "shard": args.shard, "shards": args.shards,
               "complete": False, "passed": False, "rows": []}
     try:
         with tempfile.TemporaryDirectory(prefix="router-llm-") as tmp:

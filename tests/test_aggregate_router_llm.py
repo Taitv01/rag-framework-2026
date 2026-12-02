@@ -3,7 +3,8 @@ import json
 from copy import deepcopy
 
 from scripts.aggregate_router_llm import aggregate
-from scripts.benchmark_router_llm import FIXTURE, MODEL, NEGATIVE
+from scripts.benchmark_router_llm import FIXTURE, NEGATIVE
+from src.core.semantic_evidence_adapter import MODEL, REVISION, DECODER
 
 
 def reports():
@@ -13,8 +14,8 @@ def reports():
     rows = [{"id": c["id"], "route": c["tags"][0], "status": "insufficient_evidence"
              if c["tags"][0] == "negative" else "success", "correct": True, "scope_ok": True,
              "attempts": 1, "elapsed_ms": 100} for c in cases]
-    return [{"model": MODEL, "decoder": "pointwise_binary_margin_v2", "model_revision":
-             "fb163acb387a011a0cd205b259aa1b253299a05d", "shard": i, "shards": 4,
+    return [{"model": MODEL, "decoder": DECODER, "model_revision":
+             REVISION, "shard": i, "shards": 4,
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
 

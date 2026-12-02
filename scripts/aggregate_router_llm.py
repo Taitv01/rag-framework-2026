@@ -3,7 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
-from scripts.benchmark_router_llm import FIXTURE, MODEL, NEGATIVE
+from scripts.benchmark_router_llm import FIXTURE, NEGATIVE
+from src.core.semantic_evidence_adapter import MODEL, REVISION, DECODER
 from src.evaluation.benchmark import percentile
 
 
@@ -17,8 +18,8 @@ def aggregate(reports):
         shard = report.get("shard")
         if (type(shard) is not int or not 0 <= shard < 4
                 or report.get("shards") != 4 or not report.get("complete") or not report.get("passed")
-                or report.get("model") != MODEL or report.get("decoder") != "pointwise_binary_margin_v2"
-                or report.get("model_revision") != "fb163acb387a011a0cd205b259aa1b253299a05d"):
+                or report.get("model") != MODEL or report.get("decoder") != DECODER
+                or report.get("model_revision") != REVISION):
             errors.append("invalid_or_incomplete_shard")
             continue
         shard_rows = report["rows"]
@@ -38,7 +39,7 @@ def aggregate(reports):
               and all(row["status"] in ("success", "insufficient_evidence")
                       and row["attempts"] == 1 and row["scope_ok"] for row in rows))
     return {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
-            "decoder": "pointwise_binary_margin_v2", "passed": passed,
+            "decoder": DECODER, "passed": passed,
             "errors": errors, "rows": rows, "answerable_correct": correct,
             "abstention_correct": abstention, "per_route_correct": per_route,
             "latency_p95_ms": percentile([row["elapsed_ms"] for row in rows], 95) if rows else None,
