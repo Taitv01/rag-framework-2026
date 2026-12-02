@@ -16,7 +16,10 @@ def reports(dataset="regression"):
              "attempts": 1, "elapsed_ms": 100} for c in cases]
     return [{"model": MODEL, "decoder": DECODER, "model_revision":
              REVISION, "reader_revision": QA_REVISION, "reader_weight_sha256": QA_WEIGHT_SHA256,
-             "reranker_weight_sha256": RERANKER_WEIGHT_SHA256, "dataset": dataset, "shard": i, "shards": 4,
+             "reranker_weight_sha256": RERANKER_WEIGHT_SHA256,
+             "asset_manifests": {"reranker": {"config.json": {"size": 2, "sha256": "a" * 64}},
+                                 "reader": {"config.json": {"size": 2, "sha256": "b" * 64}}},
+             "dataset": dataset, "shard": i, "shards": 4,
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
 
@@ -65,4 +68,13 @@ def test_wrong_successful_answer_blocks_even_above_accuracy_floor():
     assert not report["passed"]
     complete = reports()
     complete[0]["reader_weight_sha256"] = "invalid"
+    assert not aggregate(complete)["passed"]
+
+
+def test_manifest_mismatch_blocks_acceptance():
+    complete = reports()
+    complete[0]["asset_manifests"]["reader"]["config.json"]["sha256"] = "c" * 64
+    assert not aggregate(complete)["passed"]
+    complete = reports()
+    del complete[0]["asset_manifests"]
     assert not aggregate(complete)["passed"]

@@ -168,10 +168,14 @@ class SemanticEvidenceAdapter:
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         path = verified_local_assets(model_dir)
+        if path.name != REVISION:
+            raise ValueError("Expected pinned reranker snapshot directory")
         self.profile_id = profile_id
-        self.tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True, trust_remote_code=False)
+        self.tokenizer = AutoTokenizer.from_pretrained(str(path), revision="4fbe71308d6800b0dc717b8c148c8d399deb909d",
+                                                       local_files_only=True, trust_remote_code=False)
         self.model = AutoModelForSequenceClassification.from_pretrained(
-            str(path), local_files_only=True, trust_remote_code=False, use_safetensors=True,
+            str(path), revision="4fbe71308d6800b0dc717b8c148c8d399deb909d",
+            local_files_only=True, trust_remote_code=False, use_safetensors=True,
             torch_dtype=torch.float32).eval()
         if self.model.config.num_labels != 1:
             raise ValueError("Expected single relevance logit")

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from src.core.local_model_assets import verified_local_assets, verify_weight_digest
+from src.core.local_model_assets import verified_local_assets, verify_weight_digest, verify_snapshot_manifest
 
 
 def make_assets(path):
@@ -67,3 +67,36 @@ def test_weight_digest_rejects_modified_bytes(tmp_path):
     (path / "model.safetensors").write_bytes(b"changed")
     with pytest.raises(ValueError, match="digest mismatch"):
         verify_weight_digest(path, expected)
+
+
+def test_snapshot_manifest_exact_coverage_and_tamper(tmp_path):
+    path = make_assets(tmp_path / ("a" * 40))
+    expected = hashlib.sha256(b"fixture").hexdigest()
+    records = {}
+    for p in path.iterdir():
+        data = p.read_bytes()
+        records[p.name] = {"size": len(data), "algorithm": "sha256",
+                           "digest": hashlib.sha256(data).hexdigest()}
+    assert verify_snapshot_manifest(path, path.name, records, expected)["model.safetensors"]["sha256"] == expected
+    with pytest.raises(ValueError, match="coverage"):
+        verify_snapshot_manifest(path, path.name, {"model.safetensors": records["model.safetensors"]}, expected)
+    (path / "config.json").write_text("[]")
+    with pytest.raises(ValueError):
+        verify_snapshot_manifest(path, path.name, records, expected)
+
+
+def test_git_blob_identity_and_same_size_tokenizer_change(tmp_path):
+    path = make_assets(tmp_path / ("b" * 40))
+    expected = hashlib.sha256(b"fixture").hexdigest()
+    records = {}
+    for p in path.iterdir():
+        data = p.read_bytes()
+        if p.name.endswith(".json"):
+            digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+            records[p.name] = {"size": len(data), "algorithm": "git-blob-sha1", "digest": digest}
+        else:
+            records[p.name] = {"size": len(data), "algorithm": "sha256", "digest": expected}
+    assert len(verify_snapshot_manifest(path, path.name, records, expected)) == 3
+    (path / "tokenizer_config.json").write_text("{ }")
+    with pytest.raises(ValueError, match="size mismatch"):
+        verify_snapshot_manifest(path, path.name, records, expected)

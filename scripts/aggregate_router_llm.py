@@ -18,6 +18,7 @@ def aggregate(reports, dataset="regression"):
     positive_count, negative_count, minimum, per_minimum = (
         (32, 4, 26, 6) if dataset == "regression" else (16, 8, 13, 3))
     errors, rows = [], []
+    manifests = []
     if len(reports) != 4 or {r.get("shard") for r in reports} != set(range(4)):
         errors.append("missing_or_duplicate_shard")
     for report in reports:
@@ -32,12 +33,20 @@ def aggregate(reports, dataset="regression"):
                 or report.get("reader_weight_sha256") != QA_WEIGHT_SHA256):
             errors.append("invalid_or_incomplete_shard")
             continue
+        manifest = report.get("asset_manifests")
+        if (not isinstance(manifest, dict) or set(manifest) != {"reranker", "reader"}
+                or any(not isinstance(manifest[name], dict) or not manifest[name] for name in manifest)):
+            errors.append("missing_asset_manifest")
+        else:
+            manifests.append(manifest)
         shard_rows = report["rows"]
         if [r["id"] for r in shard_rows] != expected[shard::4]:
             errors.append("shard_case_mismatch")
         if any(expected_routes.get(row["id"]) != row.get("route") for row in shard_rows):
             errors.append("case_route_mismatch")
         rows.extend(shard_rows)
+    if len(manifests) != 4 or any(m != manifests[0] for m in manifests[1:]):
+        errors.append("asset_manifest_mismatch")
     if sorted(row["id"] for row in rows) != sorted(expected):
         errors.append("case_coverage_mismatch")
     positives = [row for row in rows if row["route"] != "negative"]
@@ -47,6 +56,12 @@ def aggregate(reports, dataset="regression"):
     per_route = {route: sum(row["correct"] for row in positives if row["route"] == route)
                  for route in ("short", "lexical", "balanced", "broad")}
     wrong_answers = sum(row["status"] == "success" and not row["correct"] for row in rows)
+    shadow_rows = [row for row in rows if row.get("shadows")]
+    shadow_summary = {}
+    for name in ("semantic", "qa"):
+        decisions = [row["shadows"][name] for row in shadow_rows if name in row["shadows"]]
+        shadow_summary[name] = {"cases": len(decisions), "correct": sum(d["correct"] for d in decisions),
+                                "wrong_answers": sum(d["answered"] and not d["correct"] for d in decisions)}
     passed = (not errors and wrong_answers == 0 and len(positives) == positive_count and len(negatives) == negative_count
               and correct >= minimum and all(n >= per_minimum for n in per_route.values())
               and abstention == negative_count
@@ -54,7 +69,8 @@ def aggregate(reports, dataset="regression"):
                       and row["attempts"] == 1 and row["scope_ok"] for row in rows))
     return {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
             "decoder": DECODER, "dataset": dataset, "passed": passed,
-            "errors": errors, "rows": rows, "wrong_successful_answers": wrong_answers, "answerable_correct": correct,
+            "errors": errors, "asset_manifests": manifests[0] if manifests else {},
+            "shadow_comparison": shadow_summary, "rows": rows, "wrong_successful_answers": wrong_answers, "answerable_correct": correct,
             "abstention_correct": abstention, "per_route_correct": per_route,
             "latency_p95_ms": percentile([row["elapsed_ms"] for row in rows], 95) if rows else None,
             "peak_rss_bytes": max((r.get("peak_rss_bytes", 0) for r in reports), default=0)}

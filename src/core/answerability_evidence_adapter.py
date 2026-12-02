@@ -5,6 +5,7 @@ offsets. The score is not a probability or proof of factual correctness.
 """
 from dataclasses import dataclass
 import math
+import re
 import threading
 import time
 
@@ -13,14 +14,14 @@ from src.core.local_model_assets import verified_local_assets, verify_weight_dig
 from src.core.local_sentence_adapter import sentence_choices
 from src.core.semantic_evidence_adapter import (
     SemanticEvidenceAdapter, query_parts, MAX_CANDIDATES, MAX_AGGREGATE_TOKENS,
-    MAX_PAIR_TOKENS, MAX_BATCH,
+    MAX_PAIR_TOKENS, MAX_BATCH, select_sentences,
 )
 
 QA_MODEL = "deepset/xlm-roberta-base-squad2"
 QA_REVISION = "a5fab9908c8d856e8c583fd41ba6d92444e46477"
 QA_WEIGHT_SHA256 = "b3b3953828b8bc7794dc785ab29fb35d1efc988531633dd7bcf871728f883dd1"
 RERANKER_WEIGHT_SHA256 = "d9e3e081faff1eefb84019509b2f5558fd74c1a05a2c7db22f74174fcedb5286"
-DECODER = "semantic_plus_qa_reader_v1"
+DECODER = "semantic_qa_consensus_v1"
 MAX_SPAN_TOKENS = 32
 
 
@@ -103,12 +104,14 @@ class QAReader:
         if path.name != QA_REVISION:
             raise ValueError("Unexpected reader revision")
         self.weight_digest = verify_weight_digest(path, QA_WEIGHT_SHA256)
-        self.tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True,
+        self.tokenizer = AutoTokenizer.from_pretrained(str(path), revision="a5fab9908c8d856e8c583fd41ba6d92444e46477",
+                                                       local_files_only=True,
                                                        trust_remote_code=False, use_fast=True)
         if not self.tokenizer.is_fast or self.tokenizer.cls_token_id is None:
             raise ValueError("Reader requires fast tokenizer and CLS token")
         self.model = AutoModelForQuestionAnswering.from_pretrained(
-            str(path), local_files_only=True, trust_remote_code=False, use_safetensors=True,
+            str(path), revision="a5fab9908c8d856e8c583fd41ba6d92444e46477",
+            local_files_only=True, trust_remote_code=False, use_safetensors=True,
             torch_dtype=torch.float32).eval()
         if self.model.config.model_type != "xlm-roberta":
             raise ValueError("Unexpected QA architecture")
@@ -160,14 +163,33 @@ class QAReader:
         return results
 
 
-class AnswerabilityEvidenceAdapter:
-    """Use existing semantic selection except for balanced factual lookup.
+# Query intent only; do not derive it from benchmark tags or source text.
+QUESTION_WORDS = re.compile(
+    r"\b(?:bao nhiêu|bao lâu|khi nào|ở đâu|thế nào|như thế nào|tại sao|"
+    r"vì sao|là gì|thứ mấy|mấy giờ|tần suất|nào|ai|what|when|where|how|why|who)\b",
+    re.I)
 
-    One local dispatch, only one of the two model paths runs per request.
-    Reader returns the original supporting sentence, not a generated answer.
-    Both models must be provisioned by trusted server code.
+
+def requires_reader(question):
+    return query_parts(question)[0] == "balanced" and (
+        "?" in question or bool(QUESTION_WORDS.search(question)))
+
+
+def consensus(semantic, reader):
+    """Conservative candidate: same sentence or abstain; no threshold tuning."""
+    return semantic if semantic and semantic == reader else ()
+
+
+class AnswerabilityEvidenceAdapter:
+    """Frozen semantic baseline plus a conservative QA agreement candidate.
+
+    Topic phrases and other semantic routes retain V1. Explicit balanced
+    questions score both models on exactly the same retrieved sentences.
+    All tokens and decision units are charged within one adapter permit.
+    Benchmark-only shadow evidence is opt-in for synthetic fixtures.
     """
-    def __init__(self, model_dir, reader_dir, profile_id, calibration, development):
+    def __init__(self, model_dir, reader_dir, profile_id, calibration, development,
+                 *, benchmark_diagnostics=False):
         if verified_local_assets(model_dir).name != "4fbe71308d6800b0dc717b8c148c8d399deb909d":
             raise ValueError("Unexpected reranker revision")
         self.reranker_digest = verify_weight_digest(model_dir, RERANKER_WEIGHT_SHA256)
@@ -176,19 +198,21 @@ class AnswerabilityEvidenceAdapter:
         self.profile_id = profile_id
         self.calibration = {"semantic": self.semantic.calibration, "qa": self.reader.calibration}
         self.last_diagnostics = None
+        self.benchmark_diagnostics = benchmark_diagnostics
         self._lock = threading.Lock()
 
     def _prepare(self, payload):
-        choices = sentence_choices(payload)
-        if len(choices) > MAX_CANDIDATES:
-            raise ValueError("Too many QA candidates")
+        route, parts, choices, sources, encoded, sem_total = self.semantic._prepare(payload)
         if not choices:
-            return choices, [], 1
-        items, total = self.reader.prepare([(payload.question, text) for _, text in choices.values()])
-        return choices, items, total
+            return route, parts, choices, sources, [], [], 1
+        items, qa_total = self.reader.prepare([(payload.question, text) for _, text in choices.values()])
+        total = sem_total + qa_total
+        if total + len(items) + len(encoded) > MAX_AGGREGATE_TOKENS:
+            raise ValueError("Combined model token budget exceeded")
+        return route, parts, choices, sources, encoded, items, total
 
     def token_bound(self, payload):
-        if query_parts(payload.question)[0] != "balanced":
+        if not requires_reader(payload.question):
             return self.semantic.token_bound(payload)
         return self._prepare(payload)[-1]
 
@@ -200,30 +224,41 @@ class AnswerabilityEvidenceAdapter:
             raise NotDispatched("Local evidence adapter busy")
         try:
             self.last_diagnostics = None
-            if query_parts(payload.question)[0] != "balanced":
+            if not requires_reader(payload.question):
                 self.semantic.last_diagnostics = None
                 try:
                     return self.semantic(payload, permit)
                 finally:
                     self.last_diagnostics = self.semantic.last_diagnostics
-            choices, items, total = self._prepare(payload)
-            if total > permit.input_tokens or max(1, len(items)) > permit.max_output_tokens:
-                raise ValueError("QA permit exceeded")
+            route, parts, choices, sources, encoded, items, total = self._prepare(payload)
+            decisions = len(encoded) + len(items)
+            if total > permit.input_tokens or max(1, decisions) > permit.max_output_tokens:
+                raise ValueError("Combined model permit exceeded")
             if not items:
                 return GenerationOutput("", (), total, 1, abstained=True)
-            self.last_diagnostics = {"route": "balanced", "reader": QA_MODEL,
-                                     "pairs": len(items), "completed_pairs": 0,
-                                     "threshold": self.reader.threshold, "completed": False}
-            def progress(n):
-                self.last_diagnostics["completed_pairs"] = n
-            spans = dict(zip(choices, self.reader.score(items, deadline, progress)))
-            selected = select_reader(spans, self.reader.threshold)
-            # Diagnostics retain only IDs and numerical margins.
+            self.last_diagnostics = {"route": route, "reader": QA_MODEL,
+                                     "pairs": decisions, "completed_pairs": 0, "completed": False}
+            semantic_scores = dict(zip(choices, self.semantic._score(encoded, deadline)))
+            self.last_diagnostics["completed_pairs"] = len(encoded)
+            spans = dict(zip(choices, self.reader.score(items, deadline)))
+            self.last_diagnostics["completed_pairs"] = decisions
+            sem = select_sentences(route, parts, choices, sources, [semantic_scores],
+                                   self.semantic._thresholds[route])
+            qa = select_reader(spans, self.reader.threshold)
+            selected = consensus(sem, qa)
             self.last_diagnostics.update(completed=True, selected=list(selected),
-                                         margins={key: value.margin for key, value in spans.items()})
+                                         semantic_selected=list(sem), qa_selected=list(qa),
+                                         semantic_scores=semantic_scores,
+                                         qa_margins={key: value.margin for key, value in spans.items()})
+            if self.benchmark_diagnostics:
+                # Only enabled by CI on authored fixtures. No user data in reports.
+                self.last_diagnostics["shadow"] = {
+                    name: [{"namespace": sources[key][0], "logical_key": sources[key][1],
+                            "text": choices[key][1]} for key in keys]
+                    for name, keys in (("semantic", sem), ("qa", qa))}
             if not selected:
-                return GenerationOutput("", (), total, len(items), abstained=True)
+                return GenerationOutput("", (), total, decisions, abstained=True)
             cid, sentence = choices[selected[0]]
-            return GenerationOutput(f"{sentence} [{cid}]", (cid,), total, len(items))
+            return GenerationOutput(f"{sentence} [{cid}]", (cid,), total, decisions)
         finally:
             self._lock.release()

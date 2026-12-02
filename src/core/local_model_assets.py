@@ -87,3 +87,51 @@ def verify_weight_digest(model_dir, expected):
     if not hmac.compare_digest(actual, expected):
         raise ValueError("Model weight digest mismatch")
     return actual
+
+
+def verify_snapshot_manifest(model_dir, revision, records, expected_weight):
+    """Match every local asset to trusted pinned-revision repository metadata.
+
+    LFS objects use SHA256; ordinary Git blobs use Git's size-prefixed SHA1
+    object identifier. Report SHA256 for every file for later offline pinning.
+    Metadata is a trusted provisioning input, not a signature. The compiled
+    expected weight SHA256 is independent of the remote metadata response.
+    """
+    path = verified_local_assets(model_dir)
+    if not _REVISION.fullmatch(revision) or path.name != revision:
+        raise ValueError("Snapshot revision mismatch")
+    if not isinstance(records, dict) or set(records) != {p.name for p in path.iterdir()}:
+        raise ValueError("Snapshot asset coverage mismatch")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_weight):
+        raise ValueError("Invalid pinned weight digest")
+    result = {}
+    for name, record in sorted(records.items()):
+        size = record.get("size")
+        if type(size) is not int or size <= 0 or (path / name).stat().st_size != size:
+            raise ValueError("Snapshot asset size mismatch")
+        algorithm, expected = record.get("algorithm"), record.get("digest")
+        if algorithm == "sha256":
+            pattern = r"[0-9a-f]{64}"
+            git = None
+        elif algorithm == "git-blob-sha1" and not _WEIGHTS.fullmatch(name):
+            pattern = r"[0-9a-f]{40}"
+            # Git object identity, not a modern cryptographic trust anchor.
+            git = hashlib.sha1(f"blob {size}\0".encode(), usedforsecurity=False)
+        else:
+            raise ValueError("Unsupported snapshot digest")
+        if not isinstance(expected, str) or not re.fullmatch(pattern, expected):
+            raise ValueError("Malformed snapshot digest")
+        digest = hashlib.sha256()
+        with (path / name).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+                if git is not None:
+                    git.update(chunk)
+        actual = digest.hexdigest()
+        identity = git.hexdigest() if git is not None else actual
+        if not hmac.compare_digest(identity, expected):
+            raise ValueError("Snapshot asset digest mismatch")
+        result[name] = {"size": size, "sha256": actual}
+    if not hmac.compare_digest(result.get("model.safetensors", {}).get("sha256", ""), expected_weight):
+        raise ValueError("Pinned weight digest mismatch")
+    return result

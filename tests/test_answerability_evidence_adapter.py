@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from src.core.answerability_evidence_adapter import Span, best_span, calibrate_reader, select_reader
+from src.core.answerability_evidence_adapter import Span, best_span, calibrate_reader, select_reader, requires_reader, consensus
 
 
 def test_only_context_span_and_null_score():
@@ -37,3 +37,22 @@ def test_select_abstains_on_ambiguous_or_low_score():
     assert select_reader({"a": Span(4, "abc"), "b": Span(2, "def")}, 1) == ("a",)
     assert select_reader({"a": Span(4, "abc"), "b": Span(3.8, "def")}, 1) == ()
     assert select_reader({"a": Span(0, "abc")}, 1) == ()
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("quy trình bảo dưỡng máy công nghiệp", False),
+    ("lịch bảo trì thiết bị", False),
+    ("Khi nào phải kiểm tra thiết bị?", True),
+    ("Bao lâu phải bảo dưỡng máy", True),
+    ("So sánh thời hạn lưu và thời hạn xử lý.", False),
+    ("ABC-123", False),
+])
+def test_reader_intent_is_not_word_count_alone(query, expected):
+    assert requires_reader(query) is expected
+
+
+def test_consensus_requires_same_evidence():
+    assert consensus(("S1.1",), ("S1.1",)) == ("S1.1",)
+    assert not consensus(("S1.1",), ("S1.2",))
+    assert not consensus(("S1.1",), ())
+    assert not consensus((), ("S1.1",))
