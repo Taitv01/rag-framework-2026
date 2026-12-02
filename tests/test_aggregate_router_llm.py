@@ -1,21 +1,18 @@
 """The aggregate gate must fail for missing or duplicate cases and quality failures."""
-import json
 from copy import deepcopy
 
 from scripts.aggregate_router_llm import aggregate
-from scripts.benchmark_router_llm import FIXTURE, NEGATIVE
+from scripts.benchmark_router_llm import load_cases
 from src.core.semantic_evidence_adapter import MODEL, REVISION, DECODER
 
 
-def reports():
-    cases = [json.loads(line) for line in (FIXTURE / "golden.jsonl").read_text(
-        encoding="utf-8").splitlines() if line.strip()]
-    cases += [{"id": key, "tags": ["negative"]} for key, _ in NEGATIVE]
+def reports(dataset="regression"):
+    cases, _ = load_cases(dataset)
     rows = [{"id": c["id"], "route": c["tags"][0], "status": "insufficient_evidence"
              if c["tags"][0] == "negative" else "success", "correct": True, "scope_ok": True,
              "attempts": 1, "elapsed_ms": 100} for c in cases]
     return [{"model": MODEL, "decoder": DECODER, "model_revision":
-             REVISION, "shard": i, "shards": 4,
+             REVISION, "dataset": dataset, "shard": i, "shards": 4,
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
 
@@ -34,3 +31,22 @@ def test_aggregate_gate():
     wrong = deepcopy(complete)
     wrong[0]["rows"][0]["scope_ok"] = False
     assert not aggregate(wrong)["passed"]
+
+
+def test_holdout_gate_and_dataset_isolation():
+    complete = reports("holdout")
+    assert aggregate(complete, "holdout")["passed"]
+    assert not aggregate(complete)["passed"]
+    wrong = deepcopy(complete)
+    for shard in wrong:
+        for row in shard["rows"]:
+            if row["route"] == "negative":
+                row["correct"] = False
+                break
+        else:
+            continue
+        break
+    assert not aggregate(wrong, "holdout")["passed"]
+    wrong = deepcopy(complete)
+    wrong[0]["rows"][0]["route"] = "lexical"
+    assert not aggregate(wrong, "holdout")["passed"]

@@ -5,7 +5,6 @@ positives on a separate authored development set, not on acceptance labels.
 Relevance scores are not entailment or calibrated probabilities.
 """
 import math
-from pathlib import Path
 import re
 import threading
 import time
@@ -14,10 +13,12 @@ from types import MappingProxyType
 from src.core.integrated_router import GenerationOutput, NotDispatched
 from src.core.intelligent_router import classify_intent
 from src.core.local_sentence_adapter import sentence_choices
+from src.core.local_model_assets import verified_local_assets
 
 MODEL = "BAAI/bge-reranker-v2-m3"
 REVISION = "4fbe71308d6800b0dc717b8c148c8d399deb909d"
-DECODER = "calibrated_cross_encoder_v2"
+DECODER = "calibrated_cross_encoder_v1"
+EXPERIMENTAL_DECODER = "calibrated_cross_encoder_v2"
 PROFILE = "local-reranker"
 MAX_AGGREGATE_TOKENS = 16384
 MAX_PAIR_TOKENS = 512
@@ -162,11 +163,11 @@ class SemanticEvidenceAdapter:
     Cooperative deadline checks between batches, not hard process cancellation.
     """
 
-    def __init__(self, model_dir, profile_id, calibration_rows, rewrite_rows):
+    def __init__(self, model_dir, profile_id, calibration_rows, rewrite_rows=None):
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-        path = Path(model_dir).resolve(strict=True)
+        path = verified_local_assets(model_dir)
         self.profile_id = profile_id
         self.tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True, trust_remote_code=False)
         self.model = AutoModelForSequenceClassification.from_pretrained(
@@ -181,20 +182,22 @@ class SemanticEvidenceAdapter:
         scores = self._score(encoded, time.monotonic_ns() + 180_000_000_000)
         thresholds, self.calibration = calibrate(calibration_rows, scores)
         self._thresholds = MappingProxyType(thresholds)
-        balanced = rewrite_rows
-        if (len(balanced) < 4 or any(row["route"] != "balanced" for row in balanced)
-                or sum(row["relevant"] is True for row in balanced) < 2
-                or sum(row["relevant"] is False for row in balanced) < 2):
-            raise ValueError("Invalid rewrite development set")
-        encoded, _ = self._encode_pairs([(rewrite_balanced(row["query"]), row["sentence"])
-                                        for row in balanced])
-        scores = self._score(encoded, time.monotonic_ns() + 180_000_000_000)
-        negatives = [score for row, score in zip(balanced, scores) if row["relevant"] is False]
-        positives = [score for row, score in zip(balanced, scores) if row["relevant"] is True]
-        self._rewrite_threshold = max(negatives) + 0.25
-        self.calibration["balanced_rewrite"] = {
-            "threshold": self._rewrite_threshold, "negative_scores": negatives, "positive_scores": positives,
-            "dev_recall": sum(s >= self._rewrite_threshold for s in positives) / len(positives)}
+        self._rewrite_threshold = None
+        if rewrite_rows is not None:
+            balanced = rewrite_rows
+            if (len(balanced) < 4 or any(row["route"] != "balanced" for row in balanced)
+                    or sum(row["relevant"] is True for row in balanced) < 2
+                    or sum(row["relevant"] is False for row in balanced) < 2):
+                raise ValueError("Invalid rewrite development set")
+            encoded, _ = self._encode_pairs([(rewrite_balanced(row["query"]), row["sentence"])
+                                            for row in balanced])
+            scores = self._score(encoded, time.monotonic_ns() + 180_000_000_000)
+            negatives = [score for row, score in zip(balanced, scores) if row["relevant"] is False]
+            positives = [score for row, score in zip(balanced, scores) if row["relevant"] is True]
+            self._rewrite_threshold = max(negatives) + 0.25
+            self.calibration["balanced_rewrite"] = {
+                "threshold": self._rewrite_threshold, "negative_scores": negatives, "positive_scores": positives,
+                "dev_recall": sum(s >= self._rewrite_threshold for s in positives) / len(positives)}
 
 
     def _encode_pairs(self, pairs):
@@ -245,7 +248,7 @@ class SemanticEvidenceAdapter:
             return route, parts, choices, sources, [], 1
         # The first score row is always the original query. Reserve the
         # second view before dispatch, not as an unaccounted retry.
-        views = parts + (rewrite_balanced(payload.question),) if route == "balanced" else parts
+        views = parts + (rewrite_balanced(payload.question),) if route == "balanced" and self._rewrite_threshold is not None else parts
         encoded, total = self._encode_pairs([(part, text) for part in views for _, text in choices.values()])
         return route, parts, choices, sources, encoded, total
 
@@ -275,7 +278,7 @@ class SemanticEvidenceAdapter:
             rows = [dict(zip(choices, values[i:i + width])) for i in range(0, len(values), width)]
             selected = select_sentences(route, parts, choices, sources, rows[:len(parts)], self._thresholds[route])
             fallback = False
-            if not selected and route == "balanced":
+            if not selected and route == "balanced" and self._rewrite_threshold is not None:
                 selected = select_balanced_fallback(payload.question, choices, rows[0], rows[1],
                                                     self._rewrite_threshold)
                 fallback = bool(selected)

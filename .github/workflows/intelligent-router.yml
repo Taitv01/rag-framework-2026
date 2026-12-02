@@ -10,6 +10,9 @@ on:
       - "src/core/local_sentence_adapter.py"
       - "src/core/pointwise_sentence_adapter.py"
       - "src/core/semantic_evidence_adapter.py"
+      - "src/core/local_model_assets.py"
+      - "tests/test_local_model_assets.py"
+      - "evals/evidence_holdout_v1/**"
       - "tests/test_semantic_evidence_adapter.py"
       - "evals/evidence_calibration/**"
       - "tests/test_pointwise_sentence_adapter.py"
@@ -223,7 +226,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev,api,qdrant,monitoring]"
       - name: Integrated router contract and scope acceptance
-        run: python -m pytest -v tests/test_integrated_router.py tests/test_local_sentence_adapter.py tests/test_pointwise_sentence_adapter.py tests/test_aggregate_router_llm.py tests/test_semantic_evidence_adapter.py --junitxml=integrated-router.xml
+        run: python -m pytest -v tests/test_integrated_router.py tests/test_local_sentence_adapter.py tests/test_pointwise_sentence_adapter.py tests/test_aggregate_router_llm.py tests/test_semantic_evidence_adapter.py tests/test_local_model_assets.py --junitxml=integrated-router.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -238,6 +241,7 @@ jobs:
       max-parallel: 4
       matrix:
         shard: [0, 1, 2, 3]
+        dataset: [regression, holdout]
     runs-on: ubuntu-latest
     timeout-minutes: 50
     services:
@@ -275,17 +279,21 @@ jobs:
           path: .cache/huggingface
           key: router-model-cache-v2
       - name: Real local semantic extractive answer acceptance
-        run: python -u -m scripts.benchmark_router_llm --shard ${{ matrix.shard }} --out router-llm-shard-${{ matrix.shard }}.json
+        run: python -u -m scripts.benchmark_router_llm --dataset ${{ matrix.dataset }} --shard ${{ matrix.shard }} --out router-llm-shard-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: router-llm-shard-${{ matrix.shard }}
+          name: router-llm-${{ matrix.dataset }}-shard-${{ matrix.shard }}
           path: router-llm-shard-${{ matrix.shard }}.json
           if-no-files-found: warn
 
   generation-acceptance:
     needs: generation-real
     if: ${{ always() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [regression, holdout]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -300,12 +308,12 @@ jobs:
       - run: pip install -e ".[dev,api,qdrant,monitoring]"
       - uses: actions/download-artifact@v4
         with:
-          pattern: router-llm-shard-*
+          pattern: router-llm-${{ matrix.dataset }}-shard-*
           path: llm-shards
-      - run: python -m scripts.aggregate_router_llm --input llm-shards --out router-llm-real.json
+      - run: python -m scripts.aggregate_router_llm --dataset ${{ matrix.dataset }} --input llm-shards --out router-llm-real.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: router-llm-real
+          name: router-llm-${{ matrix.dataset }}-real
           path: router-llm-real.json
           if-no-files-found: warn

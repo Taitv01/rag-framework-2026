@@ -5,12 +5,12 @@ This guarantees textual provenance, not semantic relevance or completeness.
 Local model weights must be provisioned by a trusted operator beforehand.
 """
 import json
-from pathlib import Path
 import re
 import threading
 import time
 
 from src.core.integrated_router import GenerationOutput, NotDispatched
+from src.core.local_model_assets import verified_local_assets
 
 
 SYSTEM = (
@@ -146,9 +146,7 @@ class LocalSentenceAdapter:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
-        path = Path(model_dir).resolve(strict=True)
-        if not path.is_dir():
-            raise ValueError("Local model directory required")
+        path = verified_local_assets(model_dir)
         if type(constrained) is not bool or dtype not in ("float32", "bfloat16"):
             raise ValueError("Invalid local inference configuration")
         self.constrained = constrained

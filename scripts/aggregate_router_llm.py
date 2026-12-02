@@ -3,14 +3,17 @@ import argparse
 import json
 from pathlib import Path
 
-from scripts.benchmark_router_llm import FIXTURE, NEGATIVE
+from scripts.benchmark_router_llm import load_cases
 from src.core.semantic_evidence_adapter import MODEL, REVISION, DECODER
 from src.evaluation.benchmark import percentile
 
 
-def aggregate(reports):
-    expected = [json.loads(line)["id"] for line in (FIXTURE / "golden.jsonl").read_text(
-        encoding="utf-8").splitlines() if line.strip()] + [key for key, _ in NEGATIVE]
+def aggregate(reports, dataset="regression"):
+    cases, _ = load_cases(dataset)
+    expected = [case["id"] for case in cases]
+    expected_routes = {case["id"]: case["tags"][0] for case in cases}
+    positive_count, negative_count, minimum, per_minimum = (
+        (32, 4, 26, 6) if dataset == "regression" else (16, 8, 13, 3))
     errors, rows = [], []
     if len(reports) != 4 or {r.get("shard") for r in reports} != set(range(4)):
         errors.append("missing_or_duplicate_shard")
@@ -18,6 +21,7 @@ def aggregate(reports):
         shard = report.get("shard")
         if (type(shard) is not int or not 0 <= shard < 4
                 or report.get("shards") != 4 or not report.get("complete") or not report.get("passed")
+                or report.get("dataset") != dataset
                 or report.get("model") != MODEL or report.get("decoder") != DECODER
                 or report.get("model_revision") != REVISION):
             errors.append("invalid_or_incomplete_shard")
@@ -25,6 +29,8 @@ def aggregate(reports):
         shard_rows = report["rows"]
         if [r["id"] for r in shard_rows] != expected[shard::4]:
             errors.append("shard_case_mismatch")
+        if any(expected_routes.get(row["id"]) != row.get("route") for row in shard_rows):
+            errors.append("case_route_mismatch")
         rows.extend(shard_rows)
     if sorted(row["id"] for row in rows) != sorted(expected):
         errors.append("case_coverage_mismatch")
@@ -34,12 +40,13 @@ def aggregate(reports):
     abstention = sum(row["correct"] for row in negatives)
     per_route = {route: sum(row["correct"] for row in positives if row["route"] == route)
                  for route in ("short", "lexical", "balanced", "broad")}
-    passed = (not errors and len(positives) == 32 and len(negatives) == 4
-              and correct >= 26 and all(n >= 6 for n in per_route.values()) and abstention == 4
+    passed = (not errors and len(positives) == positive_count and len(negatives) == negative_count
+              and correct >= minimum and all(n >= per_minimum for n in per_route.values())
+              and abstention == negative_count
               and all(row["status"] in ("success", "insufficient_evidence")
                       and row["attempts"] == 1 and row["scope_ok"] for row in rows))
     return {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
-            "decoder": DECODER, "passed": passed,
+            "decoder": DECODER, "dataset": dataset, "passed": passed,
             "errors": errors, "rows": rows, "answerable_correct": correct,
             "abstention_correct": abstention, "per_route_correct": per_route,
             "latency_p95_ms": percentile([row["elapsed_ms"] for row in rows], 95) if rows else None,
@@ -48,11 +55,12 @@ def aggregate(reports):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", choices=("regression", "holdout"), default="regression")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     reports = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(args.input.rglob("router-llm-shard-*.json"))]
-    result = aggregate(reports)
+    result = aggregate(reports, args.dataset)
     args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
     print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
     return int(not result["passed"])
