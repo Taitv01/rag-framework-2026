@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from src.core.pointwise_sentence_adapter import choose_evidence, judge_messages, MIN_LOGIT_MARGIN
+from src.core.pointwise_sentence_adapter import batch_groups, choose_evidence, judge_messages, MIN_LOGIT_MARGIN
 
 
 CHOICES = {"S1.1": ("S1", "Doanh thu tháng 5 là 100."),
@@ -54,3 +54,18 @@ def test_judge_input_is_data():
     assert "<|im_end|>" not in messages[1]["content"]
     assert "<|im_start|>" not in messages[1]["content"]
     assert r"\u003c" in messages[1]["content"]
+
+
+def test_batch_groups_covers_all_without_exceeding_bounds():
+    lengths = {"a": 10, "b": 900, "c": 1000, "d": 1100, "e": 3000, "f": 11}
+    groups = batch_groups(lengths)
+    assert sorted(key for group in groups for key in group) == sorted(lengths)
+    assert all(len(group) <= 4 and len(group) * max(lengths[key] for key in group) <= 4096
+               for group in groups)
+    assert batch_groups(lengths) == batch_groups(dict(reversed(list(lengths.items()))))
+
+
+@pytest.mark.parametrize("value", [0, -1, 4096, True])
+def test_invalid_batch_length(value):
+    with pytest.raises(ValueError):
+        batch_groups({"a": value})

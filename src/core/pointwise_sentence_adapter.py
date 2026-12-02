@@ -29,6 +29,8 @@ MIN_LOGIT_MARGIN = math.log(4.0)
 MAX_CANDIDATES = 26
 MAX_PROMPT_TOKENS = 4096
 MAX_AGGREGATE_TOKENS = 16384
+MAX_BATCH = 4
+MAX_BATCH_TOKENS = 4096
 
 
 def judge_messages(question, sentence):
@@ -58,6 +60,45 @@ def choose_evidence(question, choices, margins):
     return (ranked[0],)
 
 
+
+def batch_groups(lengths):
+    """Stable length-bucketed microbatches with bounded padded token count."""
+    groups, group = [], []
+    for key in sorted(lengths, key=lambda k: (lengths[k], k)):
+        length = lengths[key]
+        if type(length) is not int or not 1 <= length < MAX_PROMPT_TOKENS:
+            raise ValueError("Invalid candidate length")
+        if group and (len(group) == MAX_BATCH or length * (len(group) + 1) > MAX_BATCH_TOKENS):
+            groups.append(tuple(group))
+            group = []
+        group.append(key)
+    if group:
+        groups.append(tuple(group))
+    return tuple(groups)
+
+
+def binary_margins(model, input_ids, attention_mask, yes, no):
+    """Qwen2 backbone + last non-padding hidden state + two LM head rows.
+
+    Avoid materializing [batch, sequence, vocabulary] logits. Right padding
+    is masked, and each row is gathered at its actual final prompt position.
+    """
+    import torch
+    import torch.nn.functional as functional
+
+    if model.config.model_type != "qwen2":
+        raise ValueError("Unsupported pointwise backbone")
+    states = model.model(input_ids=input_ids, attention_mask=attention_mask,
+                         use_cache=False, return_dict=True).last_hidden_state
+    lengths = attention_mask.sum(dim=1)
+    last = states[torch.arange(input_ids.shape[0], device=states.device), lengths - 1]
+    head = model.get_output_embeddings()
+    weights = head.weight[[yes, no]]
+    bias = head.bias[[yes, no]] if getattr(head, "bias", None) is not None else None
+    pair = functional.linear(last, weights, bias).float()
+    return (pair[:, 0] - pair[:, 1]).tolist()
+
+
 class PointwiseSentenceAdapter(LocalSentenceAdapter):
     """Real local forward passes with one binary decision token per candidate.
 
@@ -69,6 +110,9 @@ class PointwiseSentenceAdapter(LocalSentenceAdapter):
     def __init__(self, model_dir, profile_id, *, dtype="bfloat16"):
         super().__init__(model_dir, profile_id, context_tokens=MAX_AGGREGATE_TOKENS,
                          constrained=False, dtype=dtype)
+        if self.model.config.model_type != "qwen2":
+            raise ValueError("Pointwise V2 requires Qwen2")
+        self.last_diagnostics = None
         self._yes = single_token(self.tokenizer, "Yes")
         self._no = single_token(self.tokenizer, "No")
         if self._yes == self._no:
@@ -106,25 +150,40 @@ class PointwiseSentenceAdapter(LocalSentenceAdapter):
         if not self._lock.acquire(blocking=False):
             raise NotDispatched("Local model busy")
         try:
+            self.last_diagnostics = None
             choices, inputs, total = self._candidate_inputs(payload)
             decisions = len(inputs)
             if (total > permit.input_tokens or decisions > permit.max_output_tokens
                     or total + decisions > MAX_AGGREGATE_TOKENS):
                 raise ValueError("Pointwise prompts exceed permit")
             margins = {}
+            lengths = {key: int(encoded["input_ids"].shape[-1]) for key, encoded in inputs.items()}
+            groups = batch_groups(lengths)
+            started = time.monotonic_ns()
+            self.last_diagnostics = {"candidates": decisions, "batches": 0,
+                                     "input_tokens": total, "scores": [], "completed": False}
             with torch.inference_mode():
-                for key, encoded in inputs.items():
+                for group in groups:
                     if time.monotonic_ns() >= deadline:
                         raise TimeoutError()
-                    # One next-token decision per candidate; no free-text
-                    # generation. Retain only the two relevant logits.
-                    logits = self.model(**encoded, use_cache=False).logits[0, -1]
-                    pair = logits[[self._yes, self._no]].float()
-                    margins[key] = float((pair[0] - pair[1]).item())
-                    del logits, pair
+                    width = max(lengths[key] for key in group)
+                    ids = torch.full((len(group), width), self.tokenizer.eos_token_id, dtype=torch.long)
+                    mask = torch.zeros_like(ids)
+                    for i, key in enumerate(group):
+                        ids[i, :lengths[key]] = inputs[key]["input_ids"][0]
+                        mask[i, :lengths[key]] = 1
+                    scores = binary_margins(self.model, ids, mask, self._yes, self._no)
+                    if len(scores) != len(group) or any(not math.isfinite(v) for v in scores):
+                        raise ValueError("Invalid model scores")
+                    margins.update(zip(group, scores))
+                    self.last_diagnostics["batches"] += 1
+                    self.last_diagnostics["scores"].extend(
+                        {"sentence_id": key, "margin": value} for key, value in zip(group, scores))
+                    self.last_diagnostics["elapsed_ms"] = (time.monotonic_ns() - started) / 1e6
             if time.monotonic_ns() >= deadline:
                 raise TimeoutError()
             selected = choose_evidence(payload.question, choices, margins)
+            self.last_diagnostics.update(completed=True, selected=list(selected))
             if not selected:
                 return GenerationOutput("", (), total, decisions, abstained=True)
             evidence = [choices[key] for key in selected]

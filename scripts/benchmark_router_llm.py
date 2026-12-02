@@ -37,7 +37,13 @@ def normalize(text):
     return " ".join(unicodedata.normalize("NFC", text).casefold().split())
 
 
-def run(root, report):
+def checkpoint(path, report):
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+def run(root, report, out, shard, shards):
     require_ci()
     os.environ.update(RAG_DISABLE_DOTENV="1", RAG_BM25_ENGINE="compact_prefix",
                       RAG_DOCUMENT_EMBEDDING_CACHE="on", RAG_ADAPTIVE_HYBRID="on",
@@ -95,7 +101,8 @@ def run(root, report):
                                    {"local-qwen": adapter}, adapter.token_bound)
         cases += [{"id": key, "question": question, "sources": [], "evidence": [], "tags": ["negative"]}
                   for key, question in NEGATIVE]
-        for case in cases:
+        for case in cases[shard::shards]:
+            adapter.last_diagnostics = None
             result = runtime.run(case["question"], access=lambda: access, budget=budget,
                                  output_tokens=64, k=5)
             negative = "negative" in case["tags"]
@@ -113,24 +120,19 @@ def run(root, report):
                                    "citations": sorted(cited), "correct": correct and scope_ok,
                                    "scope_ok": scope_ok, "evidence_ok": evidence_ok,
                                    "sources_ok": sources_ok, "elapsed_ms": result.elapsed_ms,
-                                   "attempts": result.attempts, "reserved_tokens": result.reserved_tokens})
+                                   "attempts": result.attempts, "reserved_tokens": result.reserved_tokens,
+                                   "pointwise": adapter.last_diagnostics})
+            checkpoint(out, report)
+            print(json.dumps({"case": case["id"], "status": result.status,
+                              "correct": correct and scope_ok, "elapsed_ms": result.elapsed_ms}), flush=True)
             if not scope_ok:
                 raise RuntimeError("Forbidden evidence escaped scope")
-        positives = [row for row in report["rows"] if row["route"] != "negative"]
-        negatives = [row for row in report["rows"] if row["route"] == "negative"]
-        report["answerable_correct"] = sum(row["correct"] for row in positives)
-        report["abstention_correct"] = sum(row["correct"] for row in negatives)
-        report["per_route_correct"] = {route: sum(row["correct"] for row in positives if row["route"] == route)
-                                      for route in ("short", "lexical", "balanced", "broad")}
-        report["latency_p95_ms"] = percentile([row["elapsed_ms"] for row in report["rows"]], 95)
         report["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
-        report["passed"] = (
-            len(positives) == 32 and len(negatives) == 4
-            and report["answerable_correct"] >= 26
-            and all(n >= 6 for n in report["per_route_correct"].values())
-            and report["abstention_correct"] == 4
-            and all(row["status"] in ("success", "insufficient_evidence")
-                    and row["attempts"] == 1 and row["scope_ok"] for row in report["rows"]))
+        report["complete"] = len(report["rows"]) == len(cases[shard::shards])
+        # Shards only certify completion/integrity. The aggregate job enforces
+        # the unchanged quality thresholds over all 36 unique cases.
+        report["passed"] = (report["complete"] and all(row["scope_ok"] for row in report["rows"]))
+        checkpoint(out, report)
     finally:
         try:
             rag.vector_store.store.client.delete_collection(name)
@@ -142,16 +144,21 @@ def run(root, report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--shard", type=int, required=True)
+    parser.add_argument("--shards", type=int, choices=(4,), default=4)
     args = parser.parse_args()
+    if not 0 <= args.shard < args.shards:
+        parser.error("Invalid shard")
     require_ci()
     report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
-              "decoder": "pointwise_binary_margin_v1", "dtype": "bfloat16",
-              "previous_run": 46810511330, "passed": False, "rows": []}
+              "decoder": "pointwise_binary_margin_v2", "dtype": "bfloat16",
+              "previous_run": 46815698100, "shard": args.shard, "shards": args.shards,
+              "complete": False, "passed": False, "rows": []}
     try:
         with tempfile.TemporaryDirectory(prefix="router-llm-") as tmp:
-            run(Path(tmp), report)
+            run(Path(tmp), report, args.out, args.shard, args.shards)
     finally:
-        args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        checkpoint(args.out, report)
         print(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
     return int(not report["passed"])
 

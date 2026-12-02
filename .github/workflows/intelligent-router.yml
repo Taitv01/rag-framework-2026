@@ -12,6 +12,8 @@ on:
       - "tests/test_pointwise_sentence_adapter.py"
       - "tests/test_local_sentence_adapter.py"
       - "scripts/benchmark_router_llm.py"
+      - "scripts/aggregate_router_llm.py"
+      - "tests/test_aggregate_router_llm.py"
       - "tests/test_integrated_router.py"
       - "tests/test_budget_router.py"
       - "scripts/benchmark_router_budget.py"
@@ -218,7 +220,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev,api,qdrant,monitoring]"
       - name: Integrated router contract and scope acceptance
-        run: python -m pytest -v tests/test_integrated_router.py tests/test_local_sentence_adapter.py tests/test_pointwise_sentence_adapter.py --junitxml=integrated-router.xml
+        run: python -m pytest -v tests/test_integrated_router.py tests/test_local_sentence_adapter.py tests/test_pointwise_sentence_adapter.py tests/test_aggregate_router_llm.py --junitxml=integrated-router.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -228,6 +230,11 @@ jobs:
 
   generation-real:
     needs: integrated-runtime
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 50
     services:
@@ -265,7 +272,34 @@ jobs:
           path: .cache/huggingface
           key: hf-bge-m3-qwen025-15b-fb163ac-v1
       - name: Real local LLM extractive answer acceptance
-        run: python -m scripts.benchmark_router_llm --out router-llm-real.json
+        run: python -u -m scripts.benchmark_router_llm --shard ${{ matrix.shard }} --out router-llm-shard-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-llm-shard-${{ matrix.shard }}
+          path: router-llm-shard-${{ matrix.shard }}.json
+          if-no-files-found: warn
+
+  generation-acceptance:
+    needs: generation-real
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RAG_DISABLE_DOTENV: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: router-llm-shard-*
+          path: llm-shards
+      - run: python -m scripts.aggregate_router_llm --input llm-shards --out router-llm-real.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
