@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from src.core.local_model_assets import verified_local_assets, verify_weight_digest, verify_snapshot_manifest
+from src.core.local_model_assets import verified_local_assets, verify_weight_digest, verify_snapshot_manifest, verify_locked_snapshot
 
 
 def make_assets(path):
@@ -100,3 +100,16 @@ def test_git_blob_identity_and_same_size_tokenizer_change(tmp_path):
     (path / "tokenizer_config.json").write_text("{ }")
     with pytest.raises(ValueError, match="size mismatch"):
         verify_snapshot_manifest(path, path.name, records, expected)
+
+
+def test_locked_snapshot_rejects_same_size_tokenizer_change(tmp_path):
+    path = make_assets(tmp_path / ("c" * 40))
+    (path / "tokenizer_config.json").write_text('{"a":1}')
+    manifest = {p.name: {"size": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+                for p in path.iterdir()}
+    assert verify_locked_snapshot(path, path.name, manifest) == manifest
+    (path / "tokenizer_config.json").write_text('{"a":2}')
+    with pytest.raises(ValueError, match="digest mismatch"):
+        verify_locked_snapshot(path, path.name, manifest)
+    with pytest.raises(ValueError, match="manifest required"):
+        verify_locked_snapshot(path, path.name, None)

@@ -10,7 +10,7 @@ import threading
 import time
 
 from src.core.integrated_router import GenerationOutput, NotDispatched
-from src.core.local_model_assets import verified_local_assets
+from src.core.local_model_assets import verified_local_assets, verify_locked_snapshot
 
 
 SYSTEM = (
@@ -142,7 +142,8 @@ class LocalSentenceAdapter:
     Deadline is checked between generation steps, not a hard process kill.
     """
 
-    def __init__(self, model_dir, profile_id, context_tokens=4096, *, constrained=False, dtype="float32"):
+    def __init__(self, model_dir, profile_id, context_tokens=4096, *, constrained=False,
+                 dtype="float32", manifest=None):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -152,12 +153,30 @@ class LocalSentenceAdapter:
         self.constrained = constrained
         self.profile_id = profile_id
         self.context_tokens = context_tokens
-        self.tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True,
-                                                       trust_remote_code=False)
-        self.model = AutoModelForCausalLM.from_pretrained(
-            str(path), local_files_only=True, trust_remote_code=False,
-            use_safetensors=True,
-            torch_dtype=torch.bfloat16 if dtype == "bfloat16" else torch.float32).eval()
+        # Legacy experiments require a trusted operator's reviewed asset lock.
+        if path.name not in ("7ae557604adf67be50417f59c2c2f167def9a775",
+                             "fb163acb387a011a0cd205b259aa1b253299a05d"):
+            raise ValueError("Unsupported legacy Qwen revision")
+        self.asset_manifest = verify_locked_snapshot(path, path.name, manifest)
+        precision = torch.bfloat16 if dtype == "bfloat16" else torch.float32
+        if path.name == "7ae557604adf67be50417f59c2c2f167def9a775":
+            self.tokenizer = AutoTokenizer.from_pretrained(
+                str(path), revision="7ae557604adf67be50417f59c2c2f167def9a775",
+                local_files_only=True, trust_remote_code=False)
+            self.model = AutoModelForCausalLM.from_pretrained(
+                str(path), revision="7ae557604adf67be50417f59c2c2f167def9a775",
+                local_files_only=True, trust_remote_code=False,
+                use_safetensors=True, torch_dtype=precision).eval()
+        else:
+            self.tokenizer = AutoTokenizer.from_pretrained(
+                str(path), revision="fb163acb387a011a0cd205b259aa1b253299a05d",
+                local_files_only=True, trust_remote_code=False)
+            self.model = AutoModelForCausalLM.from_pretrained(
+                str(path), revision="fb163acb387a011a0cd205b259aa1b253299a05d",
+                local_files_only=True, trust_remote_code=False,
+                use_safetensors=True, torch_dtype=precision).eval()
+        if self.model.config.model_type != "qwen2":
+            raise ValueError("Unexpected legacy Qwen architecture")
         self._lock = threading.Lock()
         if constrained:
             self._letter_ids = {letter: single_token(self.tokenizer, letter)

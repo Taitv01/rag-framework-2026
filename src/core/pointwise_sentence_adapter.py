@@ -107,9 +107,9 @@ class PointwiseSentenceAdapter(LocalSentenceAdapter):
     Deadline is cooperative between forward passes, not a hard interruption.
     """
 
-    def __init__(self, model_dir, profile_id, *, dtype="bfloat16"):
+    def __init__(self, model_dir, profile_id, *, dtype="bfloat16", manifest=None):
         super().__init__(model_dir, profile_id, context_tokens=MAX_AGGREGATE_TOKENS,
-                         constrained=False, dtype=dtype)
+                         constrained=False, dtype=dtype, manifest=manifest)
         if self.model.config.model_type != "qwen2":
             raise ValueError("Pointwise V2 requires Qwen2")
         self.last_diagnostics = None

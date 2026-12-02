@@ -22,9 +22,7 @@ from src.core.semantic_evidence_adapter import (
 )
 from src.core.answerability_evidence_adapter import (
     AnswerabilityEvidenceAdapter, QA_MODEL, QA_REVISION, DECODER,
-    QA_WEIGHT_SHA256, RERANKER_WEIGHT_SHA256,
 )
-from src.core.local_model_assets import verify_snapshot_manifest
 from src.core.model_selection_router import ModelPolicy, ModelProfile, ModelSelector
 from src.rag.advanced_rag import AdvancedRAG
 
@@ -73,27 +71,6 @@ def checkpoint(path, report):
     temporary.replace(path)
 
 
-def snapshot_records(api, model, revision, model_dir):
-    """Obtain metadata from the exact upstream revision, not a mutable ref."""
-    info = api.model_info(model, revision=revision, files_metadata=True, token=False)
-    if info.sha != revision:
-        raise RuntimeError("Upstream revision mismatch")
-    expected_names = {p.name for p in Path(model_dir).iterdir()}
-    records = {}
-    for sibling in info.siblings or []:
-        if sibling.rfilename not in expected_names:
-            continue
-        if sibling.rfilename in records:
-            raise RuntimeError("Duplicate upstream asset metadata")
-        if sibling.lfs is not None:
-            records[sibling.rfilename] = {"size": sibling.size, "algorithm": "sha256",
-                                          "digest": sibling.lfs.sha256}
-        else:
-            records[sibling.rfilename] = {"size": sibling.size, "algorithm": "git-blob-sha1",
-                                          "digest": sibling.blob_id}
-    return records
-
-
 def evaluate_shadow(shadow, case, namespaces, decoy):
     outcomes = {}
     for name, candidates in shadow.items():
@@ -115,7 +92,7 @@ def run(root, report, out, shard, shards, dataset):
                       RAG_DOCUMENT_EMBEDDING_CACHE="on", RAG_ADAPTIVE_HYBRID="on",
                       RAG_LEXICAL_COVERAGE="on")
     import torch
-    from huggingface_hub import HfApi, snapshot_download
+    from huggingface_hub import snapshot_download
 
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
@@ -136,13 +113,6 @@ def run(root, report, out, shard, shards, dataset):
     report["reader_revision"] = Path(reader_path).name
     if report["reader_revision"] != QA_REVISION:
         raise RuntimeError("Unexpected reader revision")
-    api = HfApi(endpoint="https://huggingface.co")
-    report["asset_manifests"] = {
-        "reranker": verify_snapshot_manifest(model_path, REVISION,
-            snapshot_records(api, MODEL, REVISION, model_path), RERANKER_WEIGHT_SHA256),
-        "reader": verify_snapshot_manifest(reader_path, QA_REVISION,
-            snapshot_records(api, QA_MODEL, QA_REVISION, reader_path), QA_WEIGHT_SHA256),
-    }
     name = "router_llm_" + uuid.uuid4().hex
     rag = AdvancedRAG(embedding_model="BAAI/bge-m3", embedding_device="cpu",
                       vector_store_provider="qdrant", vector_store_url="http://127.0.0.1:6333",
@@ -172,6 +142,8 @@ def run(root, report, out, shard, shards, dataset):
                        .read_text(encoding="utf-8").splitlines() if line.strip()]
         adapter = AnswerabilityEvidenceAdapter(model_path, reader_path, PROFILE, dev, development,
                                                benchmark_diagnostics=True)
+        report["asset_manifests"] = {"reranker": adapter.semantic.asset_manifest,
+                                     "reader": adapter.reader.asset_manifest}
         report["reranker_weight_sha256"] = adapter.reranker_digest
         report["reader_weight_sha256"] = adapter.reader.weight_digest
         report["calibration"] = adapter.calibration
@@ -244,7 +216,7 @@ def main():
     require_ci()
     report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
               "decoder": DECODER, "dtype": "float32",
-              "previous_run": 46867934945, "dataset": args.dataset, "shard": args.shard, "shards": args.shards,
+              "previous_run": 46891116573, "dataset": args.dataset, "shard": args.shard, "shards": args.shards,
               "complete": False, "passed": False, "rows": []}
     try:
         with tempfile.TemporaryDirectory(prefix="router-llm-") as tmp:

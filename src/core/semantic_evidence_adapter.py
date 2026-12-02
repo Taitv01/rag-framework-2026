@@ -13,7 +13,8 @@ from types import MappingProxyType
 from src.core.integrated_router import GenerationOutput, NotDispatched
 from src.core.intelligent_router import classify_intent
 from src.core.local_sentence_adapter import sentence_choices
-from src.core.local_model_assets import verified_local_assets
+from src.core.local_model_assets import verified_local_assets, verify_locked_snapshot
+from src.core.pinned_model_manifests import pinned_manifest
 
 MODEL = "BAAI/bge-reranker-v2-m3"
 REVISION = "4fbe71308d6800b0dc717b8c148c8d399deb909d"
@@ -170,6 +171,7 @@ class SemanticEvidenceAdapter:
         path = verified_local_assets(model_dir)
         if path.name != REVISION:
             raise ValueError("Expected pinned reranker snapshot directory")
+        self.asset_manifest = verify_locked_snapshot(path, REVISION, pinned_manifest("reranker"))
         self.profile_id = profile_id
         self.tokenizer = AutoTokenizer.from_pretrained(str(path), revision="4fbe71308d6800b0dc717b8c148c8d399deb909d",
                                                        local_files_only=True, trust_remote_code=False)

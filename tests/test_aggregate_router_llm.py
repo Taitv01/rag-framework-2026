@@ -4,6 +4,7 @@ from copy import deepcopy
 from scripts.aggregate_router_llm import aggregate
 from scripts.benchmark_router_llm import load_cases
 from src.core.semantic_evidence_adapter import MODEL, REVISION
+from src.core.pinned_model_manifests import all_pinned_manifests
 from src.core.answerability_evidence_adapter import (
     DECODER, QA_REVISION, QA_WEIGHT_SHA256, RERANKER_WEIGHT_SHA256,
 )
@@ -17,8 +18,7 @@ def reports(dataset="regression"):
     return [{"model": MODEL, "decoder": DECODER, "model_revision":
              REVISION, "reader_revision": QA_REVISION, "reader_weight_sha256": QA_WEIGHT_SHA256,
              "reranker_weight_sha256": RERANKER_WEIGHT_SHA256,
-             "asset_manifests": {"reranker": {"config.json": {"size": 2, "sha256": "a" * 64}},
-                                 "reader": {"config.json": {"size": 2, "sha256": "b" * 64}}},
+             "asset_manifests": all_pinned_manifests(),
              "dataset": dataset, "shard": i, "shards": 4,
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
@@ -78,3 +78,12 @@ def test_manifest_mismatch_blocks_acceptance():
     complete = reports()
     del complete[0]["asset_manifests"]
     assert not aggregate(complete)["passed"]
+
+
+def test_identical_but_unapproved_manifest_blocks_all_shards():
+    complete = reports()
+    for report in complete:
+        report["asset_manifests"]["reader"]["config.json"]["sha256"] = "c" * 64
+    result = aggregate(complete)
+    assert not result["passed"]
+    assert "unapproved_asset_manifest" in result["errors"]

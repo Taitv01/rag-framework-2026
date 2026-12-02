@@ -10,8 +10,8 @@ import threading
 import time
 
 from src.core.integrated_router import GenerationOutput, NotDispatched
-from src.core.local_model_assets import verified_local_assets, verify_weight_digest
-from src.core.local_sentence_adapter import sentence_choices
+from src.core.local_model_assets import verified_local_assets, verify_locked_snapshot
+from src.core.pinned_model_manifests import pinned_manifest
 from src.core.semantic_evidence_adapter import (
     SemanticEvidenceAdapter, query_parts, MAX_CANDIDATES, MAX_AGGREGATE_TOKENS,
     MAX_PAIR_TOKENS, MAX_BATCH, select_sentences,
@@ -103,7 +103,10 @@ class QAReader:
         path = verified_local_assets(model_dir)
         if path.name != QA_REVISION:
             raise ValueError("Unexpected reader revision")
-        self.weight_digest = verify_weight_digest(path, QA_WEIGHT_SHA256)
+        self.asset_manifest = verify_locked_snapshot(path, QA_REVISION, pinned_manifest("reader"))
+        self.weight_digest = self.asset_manifest["model.safetensors"]["sha256"]
+        if self.weight_digest != QA_WEIGHT_SHA256:
+            raise ValueError("Unexpected reader weight digest")
         self.tokenizer = AutoTokenizer.from_pretrained(str(path), revision="a5fab9908c8d856e8c583fd41ba6d92444e46477",
                                                        local_files_only=True,
                                                        trust_remote_code=False, use_fast=True)
@@ -192,8 +195,10 @@ class AnswerabilityEvidenceAdapter:
                  *, benchmark_diagnostics=False):
         if verified_local_assets(model_dir).name != "4fbe71308d6800b0dc717b8c148c8d399deb909d":
             raise ValueError("Unexpected reranker revision")
-        self.reranker_digest = verify_weight_digest(model_dir, RERANKER_WEIGHT_SHA256)
         self.semantic = SemanticEvidenceAdapter(model_dir, profile_id, calibration)
+        self.reranker_digest = self.semantic.asset_manifest["model.safetensors"]["sha256"]
+        if self.reranker_digest != RERANKER_WEIGHT_SHA256:
+            raise ValueError("Unexpected reranker weight digest")
         self.reader = QAReader(reader_dir, development)
         self.profile_id = profile_id
         self.calibration = {"semantic": self.semantic.calibration, "qa": self.reader.calibration}

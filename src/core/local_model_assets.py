@@ -135,3 +135,16 @@ def verify_snapshot_manifest(model_dir, revision, records, expected_weight):
     if not hmac.compare_digest(result.get("model.safetensors", {}).get("sha256", ""), expected_weight):
         raise ValueError("Pinned weight digest mismatch")
     return result
+
+
+def verify_locked_snapshot(model_dir, revision, manifest):
+    """Verify complete inventory against a trusted offline SHA256 lock."""
+    if not isinstance(manifest, dict) or "model.safetensors" not in manifest:
+        raise ValueError("Trusted single-file model manifest required")
+    if any(not isinstance(record, dict) or set(record) != {"size", "sha256"}
+           for record in manifest.values()):
+        raise ValueError("Invalid locked asset manifest")
+    records = {name: {"size": record["size"], "algorithm": "sha256",
+                      "digest": record["sha256"]} for name, record in manifest.items()}
+    return verify_snapshot_manifest(model_dir, revision, records,
+                                    manifest["model.safetensors"]["sha256"])

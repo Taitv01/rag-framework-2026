@@ -8,6 +8,7 @@ from src.core.semantic_evidence_adapter import MODEL, REVISION
 from src.core.answerability_evidence_adapter import (
     DECODER, QA_REVISION, QA_WEIGHT_SHA256, RERANKER_WEIGHT_SHA256,
 )
+from src.core.pinned_model_manifests import all_pinned_manifests
 from src.evaluation.benchmark import percentile
 
 
@@ -34,9 +35,8 @@ def aggregate(reports, dataset="regression"):
             errors.append("invalid_or_incomplete_shard")
             continue
         manifest = report.get("asset_manifests")
-        if (not isinstance(manifest, dict) or set(manifest) != {"reranker", "reader"}
-                or any(not isinstance(manifest[name], dict) or not manifest[name] for name in manifest)):
-            errors.append("missing_asset_manifest")
+        if manifest != all_pinned_manifests():
+            errors.append("unapproved_asset_manifest")
         else:
             manifests.append(manifest)
         shard_rows = report["rows"]

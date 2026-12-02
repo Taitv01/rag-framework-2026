@@ -11,6 +11,7 @@ on:
       - "src/core/pointwise_sentence_adapter.py"
       - "src/core/semantic_evidence_adapter.py"
       - "src/core/local_model_assets.py"
+      - "src/core/pinned_model_manifests.py"
       - "src/core/answerability_evidence_adapter.py"
       - "tests/test_answerability_evidence_adapter.py"
       - "tests/test_local_model_assets.py"
