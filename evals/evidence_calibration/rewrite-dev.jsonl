@@ -1,0 +1,12 @@
+{"route":"balanced","query":"Bao lâu có chuyến phà qua đảo?","sentence":"Phà chở khách qua đảo khởi hành mỗi 3 giờ.","relevant":true}
+{"route":"balanced","query":"Bao lâu có chuyến phà qua đảo?","sentence":"Phà chở khách qua đảo có 3 tầng.","relevant":false}
+{"route":"balanced","query":"Khi nào hoàn thành sửa đàn?","sentence":"Đàn được bàn giao sau 10 ngày kể từ khi tiếp nhận.","relevant":true}
+{"route":"balanced","query":"Khi nào hoàn thành sửa đàn?","sentence":"Cửa hàng bảo hành dây đàn trong 6 tháng.","relevant":false}
+{"route":"balanced","query":"Dành bao nhiêu phần trăm vé cho sinh viên?","sentence":"Ban tổ chức dành 15% số vé cho sinh viên.","relevant":true}
+{"route":"balanced","query":"Dành bao nhiêu phần trăm vé cho sinh viên?","sentence":"Ban tổ chức giảm giá vé trẻ em 10%.","relevant":false}
+{"route":"balanced","query":"Tần suất vệ sinh bể kính là bao lâu?","sentence":"Bể kính được làm sạch mỗi tuần.","relevant":true}
+{"route":"balanced","query":"Tần suất vệ sinh bể kính là bao lâu?","sentence":"Bể kính có dung tích 80 lít.","relevant":false}
+{"route":"balanced","query":"Bao lâu nhận kết quả thi nhạc?","sentence":"Kết quả cuộc thi âm nhạc được thông báo sau 5 ngày.","relevant":true}
+{"route":"balanced","query":"Bao lâu nhận kết quả thi nhạc?","sentence":"Hội thi có 5 giám khảo.","relevant":false}
+{"route":"balanced","query":"Chọn bao nhiêu bức ảnh cho triển lãm?","sentence":"Mỗi tác giả được chọn 4 bức ảnh để trưng bày.","relevant":true}
+{"route":"balanced","query":"Chọn bao nhiêu bức ảnh cho triển lãm?","sentence":"Triển lãm diễn ra trong 4 ngày.","relevant":false}

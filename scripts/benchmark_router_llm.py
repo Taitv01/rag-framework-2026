@@ -60,10 +60,12 @@ def run(root, report, out, shard, shards):
     if len(cases) != 32 or len(paths) != 24:
         raise RuntimeError("Unexpected fixture size")
     # Only authored synthetic fixtures in CI; fetch weights before inference.
-    model_path = snapshot_download(MODEL, revision=REVISION,
+    model_path = snapshot_download(MODEL, revision="4fbe71308d6800b0dc717b8c148c8d399deb909d",
                                    allow_patterns=["*.json", "*.safetensors",
                                                         "sentencepiece.bpe.model"])
     report["model_revision"] = Path(model_path).name
+    if report["model_revision"] != REVISION:
+        raise RuntimeError("Unexpected model revision")
     name = "router_llm_" + uuid.uuid4().hex
     rag = AdvancedRAG(embedding_model="BAAI/bge-m3", embedding_device="cpu",
                       vector_store_provider="qdrant", vector_store_url="http://127.0.0.1:6333",
@@ -89,7 +91,9 @@ def run(root, report, out, shard, shards):
         namespaces = {r.namespace for r in routes if r.route_id in allowed}
         init = time.perf_counter()
         dev = [json.loads(line) for line in CALIBRATION.read_text(encoding="utf-8").splitlines() if line.strip()]
-        adapter = SemanticEvidenceAdapter(model_path, PROFILE, dev)
+        rewrite_dev = [json.loads(line) for line in Path("evals/evidence_calibration/rewrite-dev.jsonl")
+                       .read_text(encoding="utf-8").splitlines() if line.strip()]
+        adapter = SemanticEvidenceAdapter(model_path, PROFILE, dev, rewrite_dev)
         report["calibration"] = adapter.calibration
         report["llm_init_seconds"] = time.perf_counter() - init
         profile = ModelProfile(PROFILE, "llm", "local", MAX_AGGREGATE_TOKENS, 64, 2,
@@ -155,7 +159,7 @@ def main():
     require_ci()
     report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
               "decoder": DECODER, "dtype": "float32",
-              "previous_run": 46825991308, "shard": args.shard, "shards": args.shards,
+              "previous_run": 46835556738, "shard": args.shard, "shards": args.shards,
               "complete": False, "passed": False, "rows": []}
     try:
         with tempfile.TemporaryDirectory(prefix="router-llm-") as tmp:

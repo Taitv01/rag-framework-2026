@@ -17,7 +17,7 @@ from src.core.local_sentence_adapter import sentence_choices
 
 MODEL = "BAAI/bge-reranker-v2-m3"
 REVISION = "4fbe71308d6800b0dc717b8c148c8d399deb909d"
-DECODER = "calibrated_cross_encoder_v1"
+DECODER = "calibrated_cross_encoder_v2"
 PROFILE = "local-reranker"
 MAX_AGGREGATE_TOKENS = 16384
 MAX_PAIR_TOKENS = 512
@@ -42,6 +42,63 @@ def query_parts(query):
     if IDENTIFIER.fullmatch(stripped):
         return "lexical", (stripped,)
     return ("short" if len(stripped.split()) <= 3 else "balanced"), (stripped,)
+
+
+
+# General Vietnamese question-to-search transformations. No corpus-specific
+# synonyms, values, document IDs or acceptance labels.
+QUESTION_REWRITES = (
+    (r"\bbao nhiêu phần trăm\b", "tỷ lệ phần trăm"),
+    (r"\bbao nhiêu\s*%", "tỷ lệ phần trăm"),
+    (r"\bbao lâu\b", "thời gian"),
+    (r"\bkhi nào\b", "thời điểm"),
+    (r"\bthứ mấy\b", "ngày trong tuần"),
+    (r"\bbao nhiêu\b", "số lượng"),
+)
+TIME_VALUE = re.compile(
+    r"\b(?:\d+(?:[.,]\d+)?\s*(?:giây|phút|giờ|ngày|tuần|tháng|quý|năm)"
+    r"|thứ\s+(?:hai|ba|tư|năm|sáu|bảy|[2-7])|chủ nhật"
+    r"|(?:mỗi|hàng|hằng)\s+(?:ngày|tuần|tháng|quý|năm)|"
+    r"(?:đầu|cuối)\s+(?:ngày|tuần|tháng|quý|năm))\b", re.I)
+
+
+def rewrite_balanced(query):
+    rewritten = query.strip().rstrip("?.")
+    for pattern, replacement in QUESTION_REWRITES:
+        rewritten = re.sub(pattern, replacement, rewritten, flags=re.I)
+    # Remove empty interrogative connectors, preserve content-bearing words.
+    rewritten = re.sub(r"\s+là\s*$", "", rewritten, flags=re.I)
+    return " ".join(rewritten.split())
+
+
+def requested_value_matches(query, sentence):
+    """A necessary answer-type check, never sufficient proof of relevance."""
+    q = query.casefold()
+    if re.search(r"bao nhiêu\s*(?:phần trăm|%)|tỷ lệ phần trăm", q):
+        return bool(re.search(r"\d+(?:[.,]\d+)?\s*(?:%|phần trăm)", sentence, re.I))
+    if re.search(r"\b(?:bao lâu|khi nào|tần suất|thứ mấy|mấy giờ)\b", q):
+        return bool(TIME_VALUE.search(sentence))
+    if re.search(r"\bbao nhiêu\b", q):
+        return bool(re.search(r"\d", sentence))
+    # No relaxed fallback for non-value or unsupported question types.
+    return False
+
+
+def select_balanced_fallback(query, choices, original, rewritten, threshold):
+    if not choices:
+        return ()
+    if (set(original) != set(choices) or set(rewritten) != set(choices)
+            or not math.isfinite(threshold)
+            or any(not math.isfinite(s) for row in (original, rewritten) for s in row.values())):
+        raise ValueError("Invalid fallback scores")
+    # Agreement of the best candidate in both independently worded views,
+    # plus a development-calibrated absolute score and answer-type check.
+    first = min(choices, key=lambda key: (-original[key], key))
+    second = min(choices, key=lambda key: (-rewritten[key], key))
+    if (first == second and rewritten[second] >= threshold
+            and requested_value_matches(query, choices[second][1])):
+        return (second,)
+    return ()
 
 
 def calibrate(rows, scores):
@@ -105,7 +162,7 @@ class SemanticEvidenceAdapter:
     Cooperative deadline checks between batches, not hard process cancellation.
     """
 
-    def __init__(self, model_dir, profile_id, calibration_rows):
+    def __init__(self, model_dir, profile_id, calibration_rows, rewrite_rows):
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
@@ -124,6 +181,21 @@ class SemanticEvidenceAdapter:
         scores = self._score(encoded, time.monotonic_ns() + 180_000_000_000)
         thresholds, self.calibration = calibrate(calibration_rows, scores)
         self._thresholds = MappingProxyType(thresholds)
+        balanced = rewrite_rows
+        if (len(balanced) < 4 or any(row["route"] != "balanced" for row in balanced)
+                or sum(row["relevant"] is True for row in balanced) < 2
+                or sum(row["relevant"] is False for row in balanced) < 2):
+            raise ValueError("Invalid rewrite development set")
+        encoded, _ = self._encode_pairs([(rewrite_balanced(row["query"]), row["sentence"])
+                                        for row in balanced])
+        scores = self._score(encoded, time.monotonic_ns() + 180_000_000_000)
+        negatives = [score for row, score in zip(balanced, scores) if row["relevant"] is False]
+        positives = [score for row, score in zip(balanced, scores) if row["relevant"] is True]
+        self._rewrite_threshold = max(negatives) + 0.25
+        self.calibration["balanced_rewrite"] = {
+            "threshold": self._rewrite_threshold, "negative_scores": negatives, "positive_scores": positives,
+            "dev_recall": sum(s >= self._rewrite_threshold for s in positives) / len(positives)}
+
 
     def _encode_pairs(self, pairs):
         if not 1 <= len(pairs) <= MAX_CANDIDATES * 2:
@@ -171,7 +243,10 @@ class SemanticEvidenceAdapter:
         sources = {key: by_id[cid] for key, (cid, _) in choices.items()}
         if not parts or not choices:
             return route, parts, choices, sources, [], 1
-        encoded, total = self._encode_pairs([(part, text) for part in parts for _, text in choices.values()])
+        # The first score row is always the original query. Reserve the
+        # second view before dispatch, not as an unaccounted retry.
+        views = parts + (rewrite_balanced(payload.question),) if route == "balanced" else parts
+        encoded, total = self._encode_pairs([(part, text) for part in views for _, text in choices.values()])
         return route, parts, choices, sources, encoded, total
 
     def token_bound(self, payload):
@@ -198,8 +273,15 @@ class SemanticEvidenceAdapter:
             values = self._score(encoded, deadline, progress)
             width = len(choices)
             rows = [dict(zip(choices, values[i:i + width])) for i in range(0, len(values), width)]
-            selected = select_sentences(route, parts, choices, sources, rows, self._thresholds[route])
-            self.last_diagnostics.update(completed=True, scores=rows, selected=list(selected))
+            selected = select_sentences(route, parts, choices, sources, rows[:len(parts)], self._thresholds[route])
+            fallback = False
+            if not selected and route == "balanced":
+                selected = select_balanced_fallback(payload.question, choices, rows[0], rows[1],
+                                                    self._rewrite_threshold)
+                fallback = bool(selected)
+            self.last_diagnostics.update(completed=True, scores=rows, selected=list(selected),
+                                         rewrite_threshold=self._rewrite_threshold if route == "balanced" else None,
+                                         rewrite_selected=fallback)
             if not selected:
                 return GenerationOutput("", (), total, len(encoded), abstained=True)
             evidence = [choices[key] for key in selected]

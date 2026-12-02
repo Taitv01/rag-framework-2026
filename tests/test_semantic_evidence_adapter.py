@@ -2,7 +2,10 @@
 import math
 import pytest
 
-from src.core.semantic_evidence_adapter import calibrate, query_parts, select_sentences, ROUTES
+from src.core.semantic_evidence_adapter import (
+    calibrate, query_parts, select_sentences, ROUTES, rewrite_balanced,
+    requested_value_matches, select_balanced_fallback,
+)
 
 
 def test_calibration_uses_negative_ceiling():
@@ -59,3 +62,37 @@ def test_invalid_scores():
 def test_abstain_below_threshold():
     assert select_sentences("short", ("x",), CHOICES, SOURCES,
                             [dict.fromkeys(CHOICES, -1)], 0) == ()
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("Bao lâu mở cửa lại?", "thời gian mở cửa lại"),
+    ("Mức phí là bao nhiêu phần trăm?", "Mức phí là tỷ lệ phần trăm"),
+    ("Khi nào có lịch mới?", "thời điểm có lịch mới"),
+])
+def test_query_rewrite(query, expected):
+    assert rewrite_balanced(query) == expected
+
+
+@pytest.mark.parametrize("query,sentence,expected", [
+    ("Bao lâu sửa xong?", "Thời gian sửa là 3 ngày.", True),
+    ("Khi nào mở lại?", "Mở vào thứ Ba.", True),
+    ("Bao lâu sửa xong?", "Có 3 nhân viên.", False),
+    ("Bao nhiêu phần trăm?", "Tỷ lệ 15%.", True),
+    ("Bao nhiêu phần trăm?", "Số lượng 15.", False),
+    ("Địa chỉ ở đâu?", "Có 3 ngày.", False),
+])
+def test_value_type_guard(query, sentence, expected):
+    assert requested_value_matches(query, sentence) is expected
+
+
+def test_rewrite_consensus():
+    choices = {"a": ("S1", "Tàu chạy mỗi 2 giờ."), "b": ("S2", "Bến tàu có 3 cửa.")}
+    query = "Bao lâu có chuyến tàu?"
+    assert select_balanced_fallback(query, choices, {"a": -2, "b": -6},
+                                    {"a": 3, "b": -5}, 1) == ("a",)
+    assert not select_balanced_fallback(query, choices, {"a": -2, "b": -6},
+                                       {"a": 3, "b": 4}, 1)
+    assert not select_balanced_fallback(query, choices, {"a": -2, "b": -6},
+                                       {"a": 0, "b": -5}, 1)
+    assert not select_balanced_fallback(query, choices, {"a": -6, "b": -2},
+                                       {"a": -5, "b": 3}, 1)

@@ -273,7 +273,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache/huggingface
-          key: hf-bge-m3-reranker-4fbe713-v1
+          key: router-model-cache-v2
       - name: Real local semantic extractive answer acceptance
         run: python -u -m scripts.benchmark_router_llm --shard ${{ matrix.shard }} --out router-llm-shard-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v4
