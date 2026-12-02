@@ -17,7 +17,7 @@ from src.core.intelligent_retrieval_router import IntelligentRetrievalRouter
 from src.core.knowledge_catalog import KnowledgeCatalog
 from src.core.knowledge_domain_router import CatalogRoute
 from src.core.knowledge_rag_sink import AdvancedRAGCatalogSink
-from src.core.local_sentence_adapter import LocalSentenceAdapter
+from src.core.pointwise_sentence_adapter import PointwiseSentenceAdapter, MAX_AGGREGATE_TOKENS
 from src.core.model_selection_router import ModelPolicy, ModelProfile, ModelSelector
 from src.evaluation.benchmark import percentile
 from src.rag.advanced_rag import AdvancedRAG
@@ -81,15 +81,14 @@ def run(root, report):
         allowed = ("a", "b")
         namespaces = {r.namespace for r in routes if r.route_id in allowed}
         init = time.perf_counter()
-        adapter = LocalSentenceAdapter(model_path, "local-qwen", context_tokens=4096,
-                                       constrained=True, dtype="bfloat16")
+        adapter = PointwiseSentenceAdapter(model_path, "local-qwen", dtype="bfloat16")
         report["llm_init_seconds"] = time.perf_counter() - init
-        profile = ModelProfile("local-qwen", "llm", "local", 4096, 64, 2,
+        profile = ModelProfile("local-qwen", "llm", "local", MAX_AGGREGATE_TOKENS, 64, 2,
                                ("lookup", "compare", "summarize", "extract", "explain"),
                                ram_mib=6144)
         policy = ModelPolicy(("local-qwen",), ("local-qwen",), available_ram_mib=6144)
         access = AccessSnapshot(allowed, policy)
-        budget = RequestBudget(0, 4160, 120000, 1)
+        budget = RequestBudget(0, MAX_AGGREGATE_TOKENS + 64, 120000, 1)
         runtime = IntegratedRouter(IntelligentRetrievalRouter(rag, routes),
                                    BudgetRouter(ModelSelector([profile]),
                                                 [AttemptTariff("local-qwen", 0, 0, 90000)]),
@@ -146,8 +145,8 @@ def main():
     args = parser.parse_args()
     require_ci()
     report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
-              "decoder": "constrained_letters_v1", "dtype": "bfloat16",
-              "previous_run": 46805990520, "passed": False, "rows": []}
+              "decoder": "pointwise_binary_margin_v1", "dtype": "bfloat16",
+              "previous_run": 46810511330, "passed": False, "rows": []}
     try:
         with tempfile.TemporaryDirectory(prefix="router-llm-") as tmp:
             run(Path(tmp), report)
