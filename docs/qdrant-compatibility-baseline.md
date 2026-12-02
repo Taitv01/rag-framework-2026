@@ -18,3 +18,7 @@ Freeze the observed image in CI and Compose. Select qdrant-client 1.20.0 (publis
 ## Status
 
 Configuration-only candidate, not yet tested. No production release or merge. The separate dual evidence quality gates, Git history scanner and container scans remain release blockers.
+
+## Acceptance evidence — 772d5dc, 2026-12-02
+
+Transaction A/B run 46906881541 all 3 jobs passed. Job 143551598212 explicitly verified server 1.20.3/client 1.20.0; 100k/80 guarded-to-optimized wall 103.048060412 -> 80.399848321 seconds; read p95 4312.25351225 -> 2857.07595685 ms; refresh ratio 0.45950158; failures empty. Sustained profile run 46906881970 all 4 jobs passed: 100k/80 legacy-to-guarded wall 319.447367418 -> 106.355970653 s, read p95 14220.16655325 -> 4358.39162575 ms, failures empty; 100k/20 wall 334.045128096 -> 74.498218643 s, read p95 17605.39344775 -> 5291.07051975 ms, failures empty. Mixed, real model concurrency, retrieval load, recovery, library, quality and CI passed. Accept the pinned pair for this isolated benchmark configuration. This is one verified full cycle, not a production SLA (read p95 remains above one second), not proof that intermittent timeouts are permanently eliminated, and not authorization for persistent storage migration. Keep exact pins and gates.

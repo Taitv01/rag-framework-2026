@@ -1,0 +1,105 @@
+name: Container base candidate acceptance
+
+# Separate exploratory gate. The existing Security acceptance remains required
+# and continues scanning the unchanged production Dockerfile default.
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - "requirements.txt"
+      - "pyproject.toml"
+      - "docker-compose.yml"
+      - "src/**"
+      - "scripts/security*"
+      - "scripts/runtime_inventory.py"
+      - "scripts/check_runtime_packaging.py"
+      - ".github/workflows/container-base-candidate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  base-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve candidate image digest and build with unchanged Dockerfile
+        id: build
+        run: |
+          set -euo pipefail
+          docker pull python:3.11-slim-bookworm
+          base="$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.11-slim-bookworm)"
+          [[ "$base" =~ ^(python|docker.io/library/python)@sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$base" > candidate-base.txt
+          docker build --build-arg "PYTHON_BASE=$base" -t ultimate-rag:local .
+          docker run --rm --entrypoint python ultimate-rag:local -c 'import platform, sqlite3, ssl; print(platform.platform()); print(sqlite3.sqlite_version); print(ssl.OPENSSL_VERSION)'
+          docker image inspect --format '{{.Id}} {{.Size}}' ultimate-rag:local > candidate-image.txt
+      - name: Verify all runtime setuptools metadata and bundled wheels
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          docker run --rm -i --entrypoint python ultimate-rag:local - \
+            < scripts/check_runtime_packaging.py | tee runtime-packaging.json
+      - name: Audit resolved runtime Python dependencies
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          docker run --rm -i --entrypoint /opt/venv/bin/python ultimate-rag:local - \
+            < scripts/runtime_inventory.py > runtime-requirements.txt
+          docker run --rm -i --entrypoint /usr/local/bin/python ultimate-rag:local - \
+            < scripts/runtime_inventory.py > runtime-base-requirements.txt
+          pip install "pip-audit==2.9.0"
+          # Preserve both inventories; query upstream torch version for advisories.
+          # This does not certify the specific CPU wheel's provenance.
+          sed -E 's/^(torch==[0-9.]+)\+cpu$/\1/' runtime-requirements.txt > runtime-audit-requirements.txt
+          failed=0
+          for scope in venv base; do
+            if [[ "$scope" == venv ]]; then
+              inventory="runtime-audit-requirements.txt"
+              report="runtime-pip-audit.json"
+            else
+              inventory="runtime-base-requirements.txt"
+              report="runtime-base-pip-audit.json"
+            fi
+            status=0
+            pip-audit --no-deps --disable-pip -r "$inventory" -f json -o "$report" || status=$?
+            python scripts/security_scan_summary.py pip-audit "$report" || status=1
+            if [[ "$status" != 0 ]]; then failed=1; fi
+          done
+          exit "$failed"
+      - name: Trivy image HIGH and CRITICAL vulnerabilities
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          docker save ultimate-rag:local -o "$RUNNER_TEMP/rag-image.tar"
+          status=0
+          docker run --rm -v "$RUNNER_TEMP:/scan" aquasec/trivy:0.76.1 image \
+            --input /scan/rag-image.tar --scanners vuln --severity HIGH,CRITICAL \
+            --exit-code 1 --format json --output /scan/trivy.json --timeout 15m || status=$?
+          rm "$RUNNER_TEMP/rag-image.tar"
+          python scripts/security_scan_summary.py trivy "$RUNNER_TEMP/trivy.json"
+          exit "$status"
+      - name: Independent scan of the final container filesystem
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          bash scripts/security_rootfs_scan.sh ultimate-rag:local "$RUNNER_TEMP/trivy-rootfs.json"
+      - name: Docker Compose production smoke test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash scripts/security_smoke.sh
+      - name: Collect security reports
+        if: always()
+        run: |
+          mkdir -p security-reports
+          for report in candidate-base.txt candidate-image.txt runtime-requirements.txt runtime-base-requirements.txt runtime-audit-requirements.txt runtime-pip-audit.json runtime-base-pip-audit.json runtime-packaging.json "$RUNNER_TEMP/trivy.json" "$RUNNER_TEMP/trivy-rootfs.json"; do
+            if [[ -f "$report" ]]; then cp "$report" security-reports/; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bookworm-candidate-security-reports
+          path: security-reports/
