@@ -10,11 +10,12 @@ import time
 from src.books.abstractive import generate_candidates
 from src.books.local_generator import GenerationBudget, LocalBookGenerator
 from src.core.book_intelligence import BookChapter, verify_excerpt
-from src.core.local_model_assets import verify_snapshot_manifest
+from src.core.local_model_assets import verify_snapshot_manifest, verify_locked_snapshot
+from src.books.local_model_lock import QWEN_05B_MANIFEST, QWEN_05B_REVISION
 
 
 MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
-REVISION = "eaa56b503cc0a8a4d15de1dd8bd2a7e95a716be2"
+REVISION = QWEN_05B_REVISION
 WEIGHT_SHA256 = "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe"
 FILES = {"config.json", "generation_config.json", "merges.txt", "model.safetensors",
          "tokenizer.json", "tokenizer_config.json", "vocab.json"}
@@ -61,7 +62,10 @@ def provision(root):
         if source.stat().st_size != records[name]["size"]:
             raise ValueError("Asset size mismatch")
         source.rename(target / name)
-    return target, verify_snapshot_manifest(target, REVISION, records, WEIGHT_SHA256)
+    observed = verify_snapshot_manifest(target, REVISION, records, WEIGHT_SHA256)
+    if observed != QWEN_05B_MANIFEST:
+        raise ValueError("Offline manifest mismatch")
+    return target, verify_locked_snapshot(target, REVISION, QWEN_05B_MANIFEST)
 
 
 def run(report):
@@ -76,15 +80,21 @@ def run(report):
         model_path, manifest = provision(Path(tmp).resolve())
         report["asset_manifest"] = manifest
         budget = GenerationBudget(total=8192, context=4096, calls=len(CASES))
-        model = LocalBookGenerator(model_path, REVISION, manifest, budget=budget)
+        model = LocalBookGenerator(model_path, REVISION, manifest, budget=budget, prompt_mode=report["prompt_mode"])
         report["init_seconds"] = time.perf_counter() - start
         for key, title, text in CASES:
             chapter = BookChapter(key, title, text)
             row = {"id": key, "passed": False}
             start = time.perf_counter()
+            def capture(request, cap):
+                raw = model(request, cap)
+                # Authored CI fixtures only; never log real user book data.
+                row["raw_completion"] = raw[:32768]
+                return raw
+
             try:
-                result = generate_candidates([chapter], model, model.count_units,
-                                             generator_id=MODEL + "@" + REVISION,
+                result = generate_candidates([chapter], capture, model.count_units,
+                                             generator_id=MODEL + "@" + REVISION + ":" + report["prompt_mode"],
                                              max_source_units=512, max_sentences=16,
                                              max_input_units=2048, max_output_units=256,
                                              max_total_units=2304, max_calls=1, max_claims=3)
@@ -114,9 +124,10 @@ def run(report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--mode", choices=("baseline", "numbered"), default="baseline")
     args = parser.parse_args()
     report = {"scope": "real_cpu_model_structural_pilot", "model": MODEL, "revision": REVISION,
-              "real_model": True, "semantic_verified": False, "complete": False,
+              "prompt_mode": args.mode, "real_model": True, "semantic_verified": False, "complete": False,
               "passed": False, "cases": []}
     try:
         run(report)

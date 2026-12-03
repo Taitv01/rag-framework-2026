@@ -18,6 +18,10 @@ jobs:
   local-generation:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline, numbered]
     env:
       RAG_DISABLE_DOTENV: "1"
       HF_HUB_DISABLE_TELEMETRY: "1"
@@ -33,11 +37,11 @@ jobs:
           python-version: "3.12"
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e ".[dev,local-models]"
-      - run: python -m pytest -v tests/test_book_local_generator.py tests/test_book_abstractive.py
-      - run: python -m scripts.benchmark_book_local_generator --out book-local-generation.json
+      - run: python -m pytest -v tests/test_book_local_generator.py tests/test_book_abstractive.py tests/test_book_local_prompt.py
+      - run: python -m scripts.benchmark_book_local_generator --mode ${{ matrix.mode }} --out book-local-generation.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: book-local-generation-report
+          name: book-local-generation-report-${{ matrix.mode }}
           path: book-local-generation.json
           if-no-files-found: warn
