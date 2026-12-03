@@ -29,6 +29,7 @@ def evaluate(cases, predictions):
     confusion = {label: dict.fromkeys(LABELS, 0) for label in LABELS}
     accepted_true = accepted_false = 0
     rows = []
+    false_acceptance_case_ids = []
     for case, logits in zip(cases, predictions):
         label, accepted, margin = decide(logits)
         expected = case["label"]
@@ -36,10 +37,22 @@ def evaluate(cases, predictions):
         confusion[expected][label] += 1
         accepted_true += accepted and expected == "entailment"
         accepted_false += accepted and expected != "entailment"
+        if accepted and expected != "entailment":
+            false_acceptance_case_ids.append(case["id"])
         rows.append({"id": case["id"], "expected": expected, "predicted": label,
                      "accepted": accepted, "margin": margin})
-    return {"passed": (all(n >= 10 for n in correct.values())
-                       and accepted_true >= 10 and accepted_false == 0),
+    gate_failures = {}
+    missed = {label: {"actual": count, "required": 10}
+              for label, count in correct.items() if count < 10}
+    if missed:
+        gate_failures["per_label_minimum"] = missed
+    if accepted_true < 10:
+        gate_failures["accepted_entailment_minimum"] = {"actual": accepted_true, "required": 10}
+    if accepted_false:
+        gate_failures["false_entailment_zero"] = {"actual": accepted_false, "required": 0}
+    return {"passed": not gate_failures,
+            "gate_failures": gate_failures,
+            "false_acceptance_case_ids": false_acceptance_case_ids,
             "correct": sum(correct.values()), "total": len(cases),
             "per_label_correct": correct, "confusion": confusion,
             "accepted_entailment": accepted_true, "false_entailment": accepted_false,
