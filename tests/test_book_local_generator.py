@@ -1,6 +1,6 @@
 import pytest
 
-from src.books.local_generator import GenerationBudget
+from src.books.local_generator import GenerationBudget, LocalBookGenerator, PILOT_REVISION
 
 
 def test_framed_budget_and_conservative_reservation():
@@ -36,3 +36,9 @@ def test_invalid_completion():
     budget.reserve(10, 5)
     with pytest.raises(ValueError, match="completion"):
         budget.finish(6, 5)
+
+
+def test_unsupported_pilot_revision_rejected_before_asset_or_model_load():
+    with pytest.raises(ValueError, match="Unsupported local pilot revision"):
+        LocalBookGenerator("nonexistent", "0" * 40, {})
+    assert len(PILOT_REVISION) == 40
