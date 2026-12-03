@@ -180,3 +180,23 @@ class BookRegistry:
             raise ValueError("Catalog content mismatch")
         return {"scope": self.scope, "edition_id": edition_id, "sha256": source_sha256,
                 "catalog_id": _id(catalog.catalog_id), "logical_key": logical_key, "revision": revision}
+
+
+    def asset_identity(self, edition_id, source_sha256, format):
+        """Read explicit registered edition/asset metadata, never infer identity."""
+        _id(edition_id)
+        if not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
+            raise ValueError("Invalid source digest")
+        if format not in ("pdf", "epub", "markdown", "text"):
+            raise ValueError("Unsupported declared book format")
+        with closing(_open_private(self.path)) as db:
+            self._check_scope(db)
+            row = db.execute("""
+                SELECT e.work_id,e.metadata,a.size FROM assets a JOIN editions e ON e.id=a.edition_id
+                WHERE a.edition_id=? AND a.digest=? AND a.format=?
+            """, (edition_id, source_sha256, format)).fetchone()
+        if row is None:
+            raise ValueError("Unknown edition asset or format")
+        return {"scope": self.scope, "work_id": row[0], "edition_id": edition_id,
+                "sha256": source_sha256, "format": format, "bytes": row[2],
+                "edition": json.loads(row[1])}

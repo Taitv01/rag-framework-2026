@@ -6,6 +6,8 @@ on:
       - "src/books/**"
       - "src/core/knowledge_catalog.py"
       - "tests/test_book_identity.py"
+      - "tests/test_book_citations.py"
+      - "scripts/benchmark_book_citations.py"
       - "scripts/benchmark_book_identity.py"
       - ".github/workflows/book-identity.yml"
   workflow_dispatch:
@@ -25,11 +27,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: python -m pytest -v tests/test_book_identity.py
+      - run: python -m pytest -v tests/test_book_identity.py tests/test_book_citations.py
       - run: python -m scripts.benchmark_book_identity --out book-identity.json
+      - run: python -m scripts.benchmark_book_citations --out book-citations.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: book-identity-report
-          path: book-identity.json
+          path: |
+            book-identity.json
+            book-citations.json
           if-no-files-found: warn
