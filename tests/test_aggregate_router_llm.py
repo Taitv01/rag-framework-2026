@@ -18,13 +18,16 @@ def reports(dataset="regression"):
     rows = [{"id": c["id"], "route": c["tags"][0], "status": "insufficient_evidence"
              if c["tags"][0] == "negative" else "success", "correct": True, "scope_ok": True,
              "attempts": 1, "elapsed_ms": 100, "candidates": {"scope_ok": True, "stage": "candidate_available"},
-             "joint_outcome": {"correct": True, "answered": c["tags"][0] != "negative", "scope_ok": True}} for c in cases]
+             "joint_outcome": {"correct": True, "answered": c["tags"][0] != "negative", "scope_ok": True},
+             "typed_outcome": {"correct": True, "answered": c["tags"][0] != "negative", "scope_ok": True}} for c in cases]
     return [{"model": MODEL, "decoder": DECODER, "model_revision":
              REVISION, "reader_revision": QA_REVISION, "reader_weight_sha256": QA_WEIGHT_SHA256,
              "reranker_weight_sha256": RERANKER_WEIGHT_SHA256,
              "asset_manifests": all_pinned_manifests(),
              "dataset": dataset, "fixture_digest": fixture_digest(dataset), "shard": i, "shards": 4,
              "joint_dev_digest": hashlib.sha256(Path("evals/evidence_calibration/joint-dev-v1.jsonl").read_bytes()).hexdigest(),
+             "typed_dev_digest": hashlib.sha256(Path("evals/evidence_calibration/typed-groups-v1.jsonl").read_bytes()).hexdigest(),
+             "calibration": {"typed": {"qualified": True}},
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
 
@@ -159,3 +162,22 @@ def test_joint_wrong_negative_and_missing_diagnostics():
     assert not result["joint_counterfactual"]["would_meet_quality_floors"]
     del negative["joint_outcome"]
     assert not aggregate(complete)["passed"]
+
+
+def test_typed_calibration_and_outcome_required():
+    complete = reports()
+    assert aggregate(complete)["typed_counterfactual"]["would_meet_quality_floors"]
+    complete[0]["calibration"]["typed"]["qualified"] = False
+    assert not aggregate(complete)["passed"]
+    complete = reports()
+    del complete[0]["rows"][0]["typed_outcome"]
+    assert not aggregate(complete)["passed"]
+
+
+def test_unqualified_typed_shadow_cannot_be_accepted():
+    complete = reports()
+    for shard in complete:
+        shard["calibration"]["typed"]["qualified"] = False
+    result = aggregate(complete)
+    assert result["passed"]
+    assert not result["typed_counterfactual"]["would_meet_quality_floors"]

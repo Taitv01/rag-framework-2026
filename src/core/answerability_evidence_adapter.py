@@ -11,6 +11,7 @@ import time
 
 from src.core.integrated_router import GenerationOutput, NotDispatched
 from src.core.joint_evidence_selection import calibrate_joint, joint_candidate
+from src.core.typed_evidence_verifier import calibrate_groups, candidate_scores, typed_candidate
 from src.core.local_model_assets import verified_local_assets, verify_locked_snapshot
 from src.core.pinned_model_manifests import pinned_manifest
 from src.core.semantic_evidence_adapter import (
@@ -193,7 +194,7 @@ class AnswerabilityEvidenceAdapter:
     Benchmark-only shadow evidence is opt-in for synthetic fixtures.
     """
     def __init__(self, model_dir, reader_dir, profile_id, calibration, development,
-                 *, benchmark_diagnostics=False, joint_development=None):
+                 *, benchmark_diagnostics=False, joint_development=None, typed_development=None):
         if verified_local_assets(model_dir).name != "4fbe71308d6800b0dc717b8c148c8d399deb909d":
             raise ValueError("Unexpected reranker revision")
         self.semantic = SemanticEvidenceAdapter(model_dir, profile_id, calibration)
@@ -214,6 +215,28 @@ class AnswerabilityEvidenceAdapter:
             scores = self.semantic._score(encoded, deadline)
             margins = [span.margin for span in self.reader.score(items, deadline)]
             self.joint_policy, self.calibration["joint"] = calibrate_joint(joint_development, scores, margins)
+        self.typed_policy = None
+        if typed_development is not None:
+            if not benchmark_diagnostics or not 12 <= len(typed_development) <= 24:
+                raise ValueError("Invalid benchmark-only typed development")
+            scored_groups = []
+            deadline = time.monotonic_ns() + 180_000_000_000
+            for group in typed_development:
+                if not 2 <= len(group["candidates"]) <= 4:
+                    raise ValueError("Invalid typed candidate count")
+                if group["expected"] is not None and (
+                        type(group["expected"]) is not int or not 0 <= group["expected"] < len(group["candidates"])):
+                    raise ValueError("Invalid development expected index")
+                choices = {str(i): (str(i), text) for i, text in enumerate(group["candidates"])}
+                pairs = [(group["question"], text) for _, text in choices.values()]
+                encoded, _ = self.semantic._encode_pairs(pairs)
+                items, _ = self.reader.prepare(pairs)
+                semantic = dict(zip(choices, self.semantic._score(encoded, deadline)))
+                spans = dict(zip(choices, self.reader.score(items, deadline)))
+                scored_groups.append({"domain": group["domain"],
+                                      "expected": str(group["expected"]) if group["expected"] is not None else None,
+                                      "scores": candidate_scores(group["question"], choices, semantic, spans)})
+            self.typed_policy, self.calibration["typed"] = calibrate_groups(scored_groups)
         self.last_diagnostics = None
         self.benchmark_diagnostics = benchmark_diagnostics
         self._lock = threading.Lock()
@@ -274,6 +297,9 @@ class AnswerabilityEvidenceAdapter:
                     joint = joint_candidate(semantic_scores, {key: value.margin for key, value in spans.items()},
                                             self.joint_policy, selected)
                     alternatives.append(("joint", joint))
+                if self.typed_policy is not None:
+                    typed = typed_candidate(payload.question, choices, semantic_scores, spans, self.typed_policy, selected)
+                    alternatives.append(("typed", typed))
                 self.last_diagnostics["shadow"] = {
                     name: [{"namespace": sources[key][0], "logical_key": sources[key][1],
                             "text": choices[key][1]} for key in keys]

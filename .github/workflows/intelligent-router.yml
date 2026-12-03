@@ -14,6 +14,8 @@ on:
       - "src/core/pinned_model_manifests.py"
       - "src/core/answerability_evidence_adapter.py"
       - "src/core/joint_evidence_selection.py"
+      - "src/core/typed_evidence_verifier.py"
+      - "tests/test_typed_evidence_verifier.py"
       - "tests/test_joint_evidence_selection.py"
       - "tests/test_answerability_evidence_adapter.py"
       - "tests/test_local_model_assets.py"
@@ -232,7 +234,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev,api,qdrant,monitoring]"
       - name: Integrated router contract and scope acceptance
-        run: python -m pytest -v tests/test_integrated_router.py tests/test_local_sentence_adapter.py tests/test_pointwise_sentence_adapter.py tests/test_aggregate_router_llm.py tests/test_semantic_evidence_adapter.py tests/test_local_model_assets.py tests/test_answerability_evidence_adapter.py tests/test_joint_evidence_selection.py --junitxml=integrated-router.xml
+        run: python -m pytest -v tests/test_integrated_router.py tests/test_local_sentence_adapter.py tests/test_pointwise_sentence_adapter.py tests/test_aggregate_router_llm.py tests/test_semantic_evidence_adapter.py tests/test_local_model_assets.py tests/test_answerability_evidence_adapter.py tests/test_joint_evidence_selection.py tests/test_typed_evidence_verifier.py --junitxml=integrated-router.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

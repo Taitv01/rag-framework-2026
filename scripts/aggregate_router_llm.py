@@ -22,6 +22,8 @@ def aggregate(reports, dataset="regression"):
     errors, rows = [], []
     expected_digest = fixture_digest(dataset)
     dev_digest = hashlib.sha256(Path("evals/evidence_calibration/joint-dev-v1.jsonl").read_bytes()).hexdigest()
+    typed_digest = hashlib.sha256(Path("evals/evidence_calibration/typed-groups-v1.jsonl").read_bytes()).hexdigest()
+    typed_calibrations = []
     manifests = []
     if len(reports) != 4 or {r.get("shard") for r in reports} != set(range(4)):
         errors.append("missing_or_duplicate_shard")
@@ -32,6 +34,7 @@ def aggregate(reports, dataset="regression"):
                 or report.get("dataset") != dataset
                 or report.get("fixture_digest") != expected_digest
                 or report.get("joint_dev_digest") != dev_digest
+                or report.get("typed_dev_digest") != typed_digest
                 or report.get("model") != MODEL or report.get("decoder") != DECODER
                 or report.get("model_revision") != REVISION
                 or report.get("reader_revision") != QA_REVISION
@@ -39,6 +42,7 @@ def aggregate(reports, dataset="regression"):
                 or report.get("reader_weight_sha256") != QA_WEIGHT_SHA256):
             errors.append("invalid_or_incomplete_shard")
             continue
+        typed_calibrations.append(report.get("calibration", {}).get("typed"))
         manifest = report.get("asset_manifests")
         if manifest != all_pinned_manifests():
             errors.append("unapproved_asset_manifest")
@@ -50,6 +54,9 @@ def aggregate(reports, dataset="regression"):
         if any(expected_routes.get(row["id"]) != row.get("route") for row in shard_rows):
             errors.append("case_route_mismatch")
         rows.extend(shard_rows)
+    if (len(typed_calibrations) != 4 or any(not isinstance(c, dict) for c in typed_calibrations)
+            or any(c != typed_calibrations[0] for c in typed_calibrations[1:])):
+        errors.append("typed_calibration_mismatch")
     if len(manifests) != 4 or any(m != manifests[0] for m in manifests[1:]):
         errors.append("asset_manifest_mismatch")
     if sorted(row["id"] for row in rows) != sorted(expected):
@@ -63,7 +70,7 @@ def aggregate(reports, dataset="regression"):
     wrong_answers = sum(row["status"] == "success" and not row["correct"] for row in rows)
     shadow_rows = [row for row in rows if row.get("shadows")]
     shadow_summary = {}
-    for name in ("semantic", "qa", "joint"):
+    for name in ("semantic", "qa", "joint", "typed"):
         decisions = [row["shadows"][name] for row in shadow_rows if name in row["shadows"]]
         shadow_summary[name] = {"cases": len(decisions), "correct": sum(d["correct"] for d in decisions),
                                 "wrong_answers": sum(d["answered"] and not d["correct"] for d in decisions)}
@@ -74,7 +81,7 @@ def aggregate(reports, dataset="regression"):
         stage = row.get("candidates", {}).get("stage", "missing_diagnostics")
         if stage == "candidate_available":
             shadows = row.get("shadows", {})
-            stage = ("consensus_disagreement" if any(s.get("correct") for s in shadows.values())
+            stage = ("consensus_disagreement" if any(shadows.get(name, {}).get("correct") for name in ("semantic", "qa"))
                      else "selection_or_answerability_gap")
         failure_stages[stage] = failure_stages.get(stage, 0) + 1
     if any(not row.get("candidates", {}).get("scope_ok") for row in rows):
@@ -104,6 +111,33 @@ def aggregate(reports, dataset="regression"):
                         and all(n >= per_minimum for n in joint_routes.values())
                         and all(row["status"] in ("success", "insufficient_evidence")
                                 and row["attempts"] == 1 and row["scope_ok"] for row in joint_rows))}
+    typed_rows = [row for row in rows if isinstance(row.get("typed_outcome"), dict)
+                  and row["typed_outcome"].get("scope_ok") is True
+                  and type(row["typed_outcome"].get("correct")) is bool
+                  and type(row["typed_outcome"].get("answered")) is bool]
+    if len(typed_rows) != len(rows):
+        errors.append("missing_or_unsafe_typed_diagnostics")
+    typed_positive = [row for row in typed_rows if row["route"] != "negative"]
+    typed_negative = [row for row in typed_rows if row["route"] == "negative"]
+    typed_correct = sum(row["typed_outcome"]["correct"] for row in typed_positive)
+    typed_abstention = sum(row["typed_outcome"]["correct"] and not row["typed_outcome"]["answered"]
+                           for row in typed_negative)
+    typed_wrong = sum(row["typed_outcome"]["answered"] and not row["typed_outcome"]["correct"]
+                      for row in typed_rows)
+    typed_routes = {route: sum(row["typed_outcome"]["correct"] for row in typed_positive
+                              if row["route"] == route) for route in per_route}
+    typed_calibration = typed_calibrations[0] if typed_calibrations and isinstance(typed_calibrations[0], dict) else {}
+    typed_result = {"answerable_correct": typed_correct, "abstention_correct": typed_abstention,
+                    "wrong_successful_answers": typed_wrong, "per_route_correct": typed_routes,
+                    "recovered": sum(row["typed_outcome"]["correct"] and not row["correct"] for row in typed_positive),
+                    "regressed": sum(row["correct"] and not row["typed_outcome"]["correct"] for row in typed_rows),
+                    "development": typed_calibration,
+                    "would_meet_quality_floors": (not errors and typed_calibration.get("qualified") is True
+                        and len(typed_positive) == positive_count and len(typed_negative) == negative_count
+                        and typed_wrong == 0 and typed_correct >= minimum and typed_abstention == negative_count
+                        and all(n >= per_minimum for n in typed_routes.values())
+                        and all(row["status"] in ("success", "insufficient_evidence")
+                                and row["attempts"] == 1 and row["scope_ok"] for row in typed_rows))}
     passed = (not errors and wrong_answers == 0 and len(positives) == positive_count and len(negatives) == negative_count
               and correct >= minimum and all(n >= per_minimum for n in per_route.values())
               and abstention == negative_count
@@ -113,6 +147,7 @@ def aggregate(reports, dataset="regression"):
             "decoder": DECODER, "dataset": dataset, "passed": passed,
             "fixture_digest": expected_digest, "failure_stages": failure_stages,
             "joint_dev_digest": dev_digest, "joint_counterfactual": joint_result,
+            "typed_dev_digest": typed_digest, "typed_counterfactual": typed_result,
             "errors": errors, "asset_manifests": manifests[0] if manifests else {},
             "shadow_comparison": shadow_summary, "rows": rows, "wrong_successful_answers": wrong_answers, "answerable_correct": correct,
             "abstention_correct": abstention, "per_route_correct": per_route,
