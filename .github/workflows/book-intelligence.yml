@@ -1,0 +1,37 @@
+name: Long form book intelligence acceptance
+
+on:
+  pull_request:
+    paths:
+      - "src/core/book_intelligence.py"
+      - "tests/test_book_intelligence.py"
+      - "scripts/benchmark_book_intelligence.py"
+      - "evals/book_intelligence_v1/**"
+      - ".github/workflows/book-intelligence.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extractive-book:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RAG_DISABLE_DOTENV: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -v tests/test_book_intelligence.py
+      - run: python -m scripts.benchmark_book_intelligence --out book-intelligence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: book-intelligence-report
+          path: book-intelligence.json
+          if-no-files-found: warn
