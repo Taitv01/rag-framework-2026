@@ -1,5 +1,6 @@
 """Aggregate all four independently executed real-LLM benchmark shards."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -20,6 +21,7 @@ def aggregate(reports, dataset="regression"):
         (32, 4, 26, 6) if dataset == "regression" else (16, 8, 13, 3))
     errors, rows = [], []
     expected_digest = fixture_digest(dataset)
+    dev_digest = hashlib.sha256(Path("evals/evidence_calibration/joint-dev-v1.jsonl").read_bytes()).hexdigest()
     manifests = []
     if len(reports) != 4 or {r.get("shard") for r in reports} != set(range(4)):
         errors.append("missing_or_duplicate_shard")
@@ -29,6 +31,7 @@ def aggregate(reports, dataset="regression"):
                 or report.get("shards") != 4 or not report.get("complete") or not report.get("passed")
                 or report.get("dataset") != dataset
                 or report.get("fixture_digest") != expected_digest
+                or report.get("joint_dev_digest") != dev_digest
                 or report.get("model") != MODEL or report.get("decoder") != DECODER
                 or report.get("model_revision") != REVISION
                 or report.get("reader_revision") != QA_REVISION
@@ -60,7 +63,7 @@ def aggregate(reports, dataset="regression"):
     wrong_answers = sum(row["status"] == "success" and not row["correct"] for row in rows)
     shadow_rows = [row for row in rows if row.get("shadows")]
     shadow_summary = {}
-    for name in ("semantic", "qa"):
+    for name in ("semantic", "qa", "joint"):
         decisions = [row["shadows"][name] for row in shadow_rows if name in row["shadows"]]
         shadow_summary[name] = {"cases": len(decisions), "correct": sum(d["correct"] for d in decisions),
                                 "wrong_answers": sum(d["answered"] and not d["correct"] for d in decisions)}
@@ -76,6 +79,31 @@ def aggregate(reports, dataset="regression"):
         failure_stages[stage] = failure_stages.get(stage, 0) + 1
     if any(not row.get("candidates", {}).get("scope_ok") for row in rows):
         errors.append("missing_or_unsafe_candidate_diagnostics")
+    joint_rows = [row for row in rows if isinstance(row.get("joint_outcome"), dict)
+                  and row["joint_outcome"].get("scope_ok") is True
+                  and type(row["joint_outcome"].get("correct")) is bool
+                  and type(row["joint_outcome"].get("answered")) is bool]
+    if len(joint_rows) != len(rows):
+        errors.append("missing_or_unsafe_joint_diagnostics")
+    joint_positive = [row for row in joint_rows if row["route"] != "negative"]
+    joint_negative = [row for row in joint_rows if row["route"] == "negative"]
+    joint_correct = sum(row["joint_outcome"]["correct"] for row in joint_positive)
+    joint_abstention = sum(row["joint_outcome"]["correct"] and not row["joint_outcome"]["answered"]
+                           for row in joint_negative)
+    joint_wrong = sum(row["joint_outcome"]["answered"] and not row["joint_outcome"]["correct"]
+                      for row in joint_rows)
+    joint_routes = {route: sum(row["joint_outcome"]["correct"] for row in joint_positive
+                              if row["route"] == route) for route in per_route}
+    joint_result = {"answerable_correct": joint_correct, "abstention_correct": joint_abstention,
+                    "wrong_successful_answers": joint_wrong, "per_route_correct": joint_routes,
+                    "recovered": sum(row["joint_outcome"]["correct"] and not row["correct"] for row in joint_positive),
+                    "regressed": sum(row["correct"] and not row["joint_outcome"]["correct"] for row in joint_rows),
+                    "would_meet_quality_floors": (not errors and len(joint_positive) == positive_count
+                        and len(joint_negative) == negative_count and joint_wrong == 0
+                        and joint_correct >= minimum and joint_abstention == negative_count
+                        and all(n >= per_minimum for n in joint_routes.values())
+                        and all(row["status"] in ("success", "insufficient_evidence")
+                                and row["attempts"] == 1 and row["scope_ok"] for row in joint_rows))}
     passed = (not errors and wrong_answers == 0 and len(positives) == positive_count and len(negatives) == negative_count
               and correct >= minimum and all(n >= per_minimum for n in per_route.values())
               and abstention == negative_count
@@ -84,6 +112,7 @@ def aggregate(reports, dataset="regression"):
     return {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
             "decoder": DECODER, "dataset": dataset, "passed": passed,
             "fixture_digest": expected_digest, "failure_stages": failure_stages,
+            "joint_dev_digest": dev_digest, "joint_counterfactual": joint_result,
             "errors": errors, "asset_manifests": manifests[0] if manifests else {},
             "shadow_comparison": shadow_summary, "rows": rows, "wrong_successful_answers": wrong_answers, "answerable_correct": correct,
             "abstention_correct": abstention, "per_route_correct": per_route,

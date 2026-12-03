@@ -182,8 +182,12 @@ def run(root, report, out, shard, shards, dataset):
         dev = [json.loads(line) for line in CALIBRATION.read_text(encoding="utf-8").splitlines() if line.strip()]
         development = [json.loads(line) for line in Path("evals/evidence_calibration/rewrite-dev.jsonl")
                        .read_text(encoding="utf-8").splitlines() if line.strip()]
+        joint_dev_path = Path("evals/evidence_calibration/joint-dev-v1.jsonl")
+        joint_bytes = joint_dev_path.read_bytes()
+        joint_dev = [json.loads(line) for line in joint_bytes.decode("utf-8").splitlines() if line.strip()]
+        report["joint_dev_digest"] = hashlib.sha256(joint_bytes).hexdigest()
         adapter = AnswerabilityEvidenceAdapter(model_path, reader_path, PROFILE, dev, development,
-                                               benchmark_diagnostics=True)
+                                               benchmark_diagnostics=True, joint_development=joint_dev)
         report["asset_manifests"] = {"reranker": adapter.semantic.asset_manifest,
                                      "reader": adapter.reader.asset_manifest}
         report["reranker_weight_sha256"] = adapter.reranker_digest
@@ -229,6 +233,10 @@ def run(root, report, out, shard, shards, dataset):
             captured.clear()
             diagnostics = adapter.last_diagnostics
             shadows = evaluate_shadow(diagnostics.pop("shadow", {}), case, namespaces, decoy) if diagnostics else {}
+            # Full counterfactual retains baseline for non-reader routes.
+            joint_outcome = shadows.get("joint", {"correct": correct and scope_ok,
+                                                  "answered": result.status == "success",
+                                                  "scope_ok": scope_ok, "citations": sorted(cited)})
             if any(not s["scope_ok"] for s in shadows.values()):
                 raise RuntimeError("Shadow candidate escaped scope")
             report["rows"].append({"id": case["id"], "route": case["tags"][0],
@@ -238,7 +246,7 @@ def run(root, report, out, shard, shards, dataset):
                                    "sources_ok": sources_ok, "elapsed_ms": result.elapsed_ms,
                                    "attempts": result.attempts, "reserved_tokens": result.reserved_tokens,
                                    "semantic": diagnostics, "shadows": shadows,
-                                   "candidates": candidates})
+                                   "candidates": candidates, "joint_outcome": joint_outcome})
             checkpoint(out, report)
             print(json.dumps({"case": case["id"], "status": result.status,
                               "correct": correct and scope_ok, "elapsed_ms": result.elapsed_ms}), flush=True)
@@ -270,7 +278,7 @@ def main():
     require_ci()
     report = {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
               "decoder": DECODER, "dtype": "float32",
-              "previous_run": 46891116573, "dataset": args.dataset, "shard": args.shard, "shards": args.shards,
+              "previous_run": 47012741672, "dataset": args.dataset, "shard": args.shard, "shards": args.shards,
               "complete": False, "passed": False, "rows": []}
     try:
         with tempfile.TemporaryDirectory(prefix="router-llm-") as tmp:

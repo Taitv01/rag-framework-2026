@@ -1,0 +1,24 @@
+{"query":"Trong phòng lưu trữ bản đồ, tài liệu giấy được đặt trong hộp nào?","sentence":"Bản đồ giấy được đặt trong hộp bìa không axit.","relevant":true}
+{"query":"Trong phòng lưu trữ bản đồ, tài liệu giấy được đặt trong hộp nào?","sentence":"Bản đồ số được lưu trên máy chủ nội bộ.","relevant":false}
+{"query":"Trong phòng lưu trữ bản đồ, tài liệu giấy được đặt trong hộp nào?","sentence":"Hộp bìa không axit được kiểm tra mỗi tháng.","relevant":false}
+{"query":"Bao lâu phải kiểm định cân dùng để cân hành lý tại bến phà?","sentence":"Cân hành lý tại bến phà được kiểm định mỗi 9 tháng.","relevant":true}
+{"query":"Bao lâu phải kiểm định cân dùng để cân hành lý tại bến phà?","sentence":"Cân hàng hóa tại bến phà được kiểm định mỗi 18 tháng.","relevant":false}
+{"query":"Bao lâu phải kiểm định cân dùng để cân hành lý tại bến phà?","sentence":"Cân hành lý tại bến phà có tải trọng tối đa 80 kg.","relevant":false}
+{"query":"Khi nào mở cửa phòng đọc bản nhạc cổ?","sentence":"Phòng đọc bản nhạc cổ mở cửa lúc 9 giờ sáng thứ tư.","relevant":true}
+{"query":"Khi nào mở cửa phòng đọc bản nhạc cổ?","sentence":"Phòng đọc bản nhạc mới mở cửa lúc 8 giờ sáng thứ hai.","relevant":false}
+{"query":"Khi nào mở cửa phòng đọc bản nhạc cổ?","sentence":"Phòng đọc bản nhạc cổ đóng cửa lúc 17 giờ.","relevant":false}
+{"query":"Túi bảo quản hạt giống sau thu hoạch cần có dung tích bao nhiêu?","sentence":"Túi bảo quản hạt giống sau thu hoạch có dung tích 3 lít.","relevant":true}
+{"query":"Túi bảo quản hạt giống sau thu hoạch cần có dung tích bao nhiêu?","sentence":"Túi vận chuyển quả tươi có dung tích 12 lít.","relevant":false}
+{"query":"Túi bảo quản hạt giống sau thu hoạch cần có dung tích bao nhiêu?","sentence":"Túi bảo quản hạt giống sau thu hoạch chịu được 4 kg.","relevant":false}
+{"query":"Mỗi lượt khách ở điểm quan sát chim được ở lại bao lâu?","sentence":"Mỗi lượt khách tại điểm quan sát chim được ở lại 45 phút.","relevant":true}
+{"query":"Mỗi lượt khách ở điểm quan sát chim được ở lại bao lâu?","sentence":"Mỗi lượt khách tại điểm trưng bày ảnh được ở lại 90 phút.","relevant":false}
+{"query":"Mỗi lượt khách ở điểm quan sát chim được ở lại bao lâu?","sentence":"Điểm quan sát chim cách lối vào 600 mét.","relevant":false}
+{"query":"Thiết bị đo gió dùng cho cột cờ phải lắp ở độ cao bao nhiêu?","sentence":"Thiết bị đo gió của cột cờ được lắp ở độ cao 12 mét.","relevant":true}
+{"query":"Thiết bị đo gió dùng cho cột cờ phải lắp ở độ cao bao nhiêu?","sentence":"Thiết bị đo mưa của sân được lắp ở độ cao 2 mét.","relevant":false}
+{"query":"Thiết bị đo gió dùng cho cột cờ phải lắp ở độ cao bao nhiêu?","sentence":"Thiết bị đo gió của cột cờ có dây dài 20 mét.","relevant":false}
+{"query":"Sau khi in ảnh phục chế phải đợi bao lâu mới đóng khung?","sentence":"Ảnh phục chế sau khi in phải để khô 6 giờ trước khi đóng khung.","relevant":true}
+{"query":"Sau khi in ảnh phục chế phải đợi bao lâu mới đóng khung?","sentence":"Ảnh chụp thông thường được để khô 2 giờ trước khi đóng khung.","relevant":false}
+{"query":"Sau khi in ảnh phục chế phải đợi bao lâu mới đóng khung?","sentence":"Ảnh phục chế được lưu hồ sơ 6 tháng sau khi đóng khung.","relevant":false}
+{"query":"Mẫu vải dùng để kiểm tra độ bền màu cần rộng bao nhiêu?","sentence":"Mẫu vải kiểm tra độ bền màu có chiều rộng 8 cm.","relevant":true}
+{"query":"Mẫu vải dùng để kiểm tra độ bền màu cần rộng bao nhiêu?","sentence":"Mẫu vải kiểm tra độ co có chiều rộng 16 cm.","relevant":false}
+{"query":"Mẫu vải dùng để kiểm tra độ bền màu cần rộng bao nhiêu?","sentence":"Mẫu vải kiểm tra độ bền màu có chiều dài 20 cm.","relevant":false}

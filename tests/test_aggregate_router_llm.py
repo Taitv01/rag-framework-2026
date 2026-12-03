@@ -1,5 +1,7 @@
 """The aggregate gate must fail for missing or duplicate cases and quality failures."""
+import hashlib
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 
 from scripts.aggregate_router_llm import aggregate
@@ -15,12 +17,14 @@ def reports(dataset="regression"):
     cases, _ = load_cases(dataset)
     rows = [{"id": c["id"], "route": c["tags"][0], "status": "insufficient_evidence"
              if c["tags"][0] == "negative" else "success", "correct": True, "scope_ok": True,
-             "attempts": 1, "elapsed_ms": 100, "candidates": {"scope_ok": True, "stage": "candidate_available"}} for c in cases]
+             "attempts": 1, "elapsed_ms": 100, "candidates": {"scope_ok": True, "stage": "candidate_available"},
+             "joint_outcome": {"correct": True, "answered": c["tags"][0] != "negative", "scope_ok": True}} for c in cases]
     return [{"model": MODEL, "decoder": DECODER, "model_revision":
              REVISION, "reader_revision": QA_REVISION, "reader_weight_sha256": QA_WEIGHT_SHA256,
              "reranker_weight_sha256": RERANKER_WEIGHT_SHA256,
              "asset_manifests": all_pinned_manifests(),
              "dataset": dataset, "fixture_digest": fixture_digest(dataset), "shard": i, "shards": 4,
+             "joint_dev_digest": hashlib.sha256(Path("evals/evidence_calibration/joint-dev-v1.jsonl").read_bytes()).hexdigest(),
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
 
@@ -126,3 +130,32 @@ def test_candidate_diagnostics_distinguishes_gaps_and_scope():
     evidence.namespace = "denied"
     assert not candidate_diagnostics(payload, case, {"allowed"}, "CANARY")["scope_ok"]
     assert candidate_diagnostics(None, case, {"allowed"}, "CANARY")["stage"] == "not_dispatched"
+
+
+def test_joint_shadow_cannot_override_baseline_failure():
+    complete = reports()
+    row = complete[0]["rows"][0]
+    row.update(correct=False, status="insufficient_evidence")
+    result = aggregate(complete)
+    assert result["joint_counterfactual"]["recovered"] == 1
+    assert result["joint_counterfactual"]["would_meet_quality_floors"]
+    # Multiple wrong baseline answers fail baseline even with perfect joint shadow.
+    for shard in complete:
+        for entry in shard["rows"]:
+            if entry["route"] == "balanced":
+                entry.update(correct=False, status="insufficient_evidence")
+    result = aggregate(complete)
+    assert not result["passed"]
+    assert result["joint_counterfactual"]["would_meet_quality_floors"]
+
+
+def test_joint_wrong_negative_and_missing_diagnostics():
+    complete = reports()
+    negative = next(row for shard in complete for row in shard["rows"] if row["route"] == "negative")
+    negative["joint_outcome"].update(correct=False, answered=True)
+    result = aggregate(complete)
+    assert result["passed"]
+    assert result["joint_counterfactual"]["wrong_successful_answers"] == 1
+    assert not result["joint_counterfactual"]["would_meet_quality_floors"]
+    del negative["joint_outcome"]
+    assert not aggregate(complete)["passed"]

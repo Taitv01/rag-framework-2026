@@ -10,6 +10,7 @@ import threading
 import time
 
 from src.core.integrated_router import GenerationOutput, NotDispatched
+from src.core.joint_evidence_selection import calibrate_joint, joint_candidate
 from src.core.local_model_assets import verified_local_assets, verify_locked_snapshot
 from src.core.pinned_model_manifests import pinned_manifest
 from src.core.semantic_evidence_adapter import (
@@ -192,7 +193,7 @@ class AnswerabilityEvidenceAdapter:
     Benchmark-only shadow evidence is opt-in for synthetic fixtures.
     """
     def __init__(self, model_dir, reader_dir, profile_id, calibration, development,
-                 *, benchmark_diagnostics=False):
+                 *, benchmark_diagnostics=False, joint_development=None):
         if verified_local_assets(model_dir).name != "4fbe71308d6800b0dc717b8c148c8d399deb909d":
             raise ValueError("Unexpected reranker revision")
         self.semantic = SemanticEvidenceAdapter(model_dir, profile_id, calibration)
@@ -202,6 +203,17 @@ class AnswerabilityEvidenceAdapter:
         self.reader = QAReader(reader_dir, development)
         self.profile_id = profile_id
         self.calibration = {"semantic": self.semantic.calibration, "qa": self.reader.calibration}
+        self.joint_policy = None
+        if joint_development is not None:
+            if not benchmark_diagnostics:
+                raise ValueError("Joint experiment is benchmark-only")
+            pairs = [(row["query"], row["sentence"]) for row in joint_development]
+            encoded, _ = self.semantic._encode_pairs(pairs)
+            items, _ = self.reader.prepare(pairs)
+            deadline = time.monotonic_ns() + 180_000_000_000
+            scores = self.semantic._score(encoded, deadline)
+            margins = [span.margin for span in self.reader.score(items, deadline)]
+            self.joint_policy, self.calibration["joint"] = calibrate_joint(joint_development, scores, margins)
         self.last_diagnostics = None
         self.benchmark_diagnostics = benchmark_diagnostics
         self._lock = threading.Lock()
@@ -257,10 +269,15 @@ class AnswerabilityEvidenceAdapter:
                                          qa_margins={key: value.margin for key, value in spans.items()})
             if self.benchmark_diagnostics:
                 # Only enabled by CI on authored fixtures. No user data in reports.
+                alternatives = [("semantic", sem), ("qa", qa)]
+                if self.joint_policy is not None:
+                    joint = joint_candidate(semantic_scores, {key: value.margin for key, value in spans.items()},
+                                            self.joint_policy, selected)
+                    alternatives.append(("joint", joint))
                 self.last_diagnostics["shadow"] = {
                     name: [{"namespace": sources[key][0], "logical_key": sources[key][1],
                             "text": choices[key][1]} for key in keys]
-                    for name, keys in (("semantic", sem), ("qa", qa))}
+                    for name, keys in alternatives}
             if not selected:
                 return GenerationOutput("", (), total, decisions, abstained=True)
             cid, sentence = choices[selected[0]]
