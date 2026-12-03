@@ -23,7 +23,6 @@ jobs:
       RAG_NLI_PILOT_ISOLATED: "1"
       RAG_DISABLE_DOTENV: "1"
       HF_HUB_DISABLE_TELEMETRY: "1"
-      HF_HOME: ${{ runner.temp }}/nli-hf
       OMP_NUM_THREADS: "2"
       MKL_NUM_THREADS: "2"
       TOKENIZERS_PARALLELISM: "false"
@@ -35,9 +34,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install pytest "transformers>=4.45,<5" sentencepiece
+      - run: pip install -e ".[dev,local-models,qdrant]" "transformers>=4.45,<5"
       - run: python -m pytest -v tests/test_nli_evidence_pilot.py
       - run: python -m scripts.benchmark_nli_pilot --out nli-pilot.json
+        env:
+          HF_HOME: ${{ runner.temp }}/nli-hf
       - uses: actions/upload-artifact@v4
         if: always()
         with:
