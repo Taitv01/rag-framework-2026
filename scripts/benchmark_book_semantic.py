@@ -74,7 +74,12 @@ def _benchmark(report, books, model_path, start):
     report.update(lexical_hits=lexical_hits, semantic_hits=semantic_hits, overview_hits=overview_hits,
                   section_total=24, overview_total=12, complete=True,
                   peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024)
-    report["passed"] = semantic_hits >= 18 and semantic_hits >= lexical_hits and overview_hits >= 9
+    report["acceptance_checks"] = {
+        "semantic_hits_at_least_18": {"actual": semantic_hits, "required": 18, "passed": semantic_hits >= 18},
+        "semantic_not_worse_than_lexical": {"semantic": semantic_hits, "lexical": lexical_hits, "passed": semantic_hits >= lexical_hits},
+        "overview_hits_at_least_9": {"actual": overview_hits, "required": 9, "passed": overview_hits >= 9},
+    }
+    report["passed"] = all(check["passed"] for check in report["acceptance_checks"].values())
 
 
 def main():
