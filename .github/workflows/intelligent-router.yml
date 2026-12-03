@@ -16,6 +16,7 @@ on:
       - "tests/test_answerability_evidence_adapter.py"
       - "tests/test_local_model_assets.py"
       - "evals/evidence_holdout_v1/**"
+      - "evals/evidence_attribute_v1/**"
       - "tests/test_semantic_evidence_adapter.py"
       - "evals/evidence_calibration/**"
       - "tests/test_pointwise_sentence_adapter.py"
@@ -244,7 +245,7 @@ jobs:
       max-parallel: 4
       matrix:
         shard: [0, 1, 2, 3]
-        dataset: [regression, holdout]
+        dataset: [regression, holdout, attribute]
     runs-on: ubuntu-latest
     timeout-minutes: 50
     services:
@@ -296,7 +297,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dataset: [regression, holdout]
+        dataset: [regression, holdout, attribute]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

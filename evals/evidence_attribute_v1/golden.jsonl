@@ -1,0 +1,24 @@
+{"id":"attribute-lighting-short","question":"độ rọi sân tập","answer":null,"sources":["lighting_a"],"evidence":["350 lux"],"tags":["short","lighting"]}
+{"id":"attribute-lighting-lexical","question":"LT-621","answer":null,"sources":["lighting_b"],"evidence":["900 lux"],"tags":["lexical","lighting"]}
+{"id":"attribute-lighting-balanced","question":"Khu vực dành cho vận động viên luyện tập, không phải nơi tổ chức trận có ghi hình, cần độ rọi bao nhiêu?","answer":null,"sources":["lighting_a"],"evidence":["350 lux"],"tags":["balanced","lighting"]}
+{"id":"attribute-lighting-broad","question":"So sánh độ rọi sân tập và sân thi đấu có ghi hình.","answer":null,"sources":["lighting_a","lighting_b"],"evidence":["350 lux","900 lux"],"tags":["broad","lighting"]}
+{"id":"attribute-lighting-negative-1","question":"Đèn sân tập tiêu thụ công suất bao nhiêu watt?","answer":null,"sources":[],"evidence":[],"tags":["negative","lighting"]}
+{"id":"attribute-lighting-negative-2","question":"Quy định chiếu sáng bãi đỗ xe là bao nhiêu lux?","answer":null,"sources":[],"evidence":[],"tags":["negative","lighting"]}
+{"id":"attribute-orchard-short","question":"lượng nước cây giống nhà ươm","answer":null,"sources":["orchard_a"],"evidence":["1,5 lít nước mỗi ngày"],"tags":["short","orchard"]}
+{"id":"attribute-orchard-lexical","question":"OR-842","answer":null,"sources":["orchard_b"],"evidence":["8 lít nước mỗi ngày"],"tags":["lexical","orchard"]}
+{"id":"attribute-orchard-balanced","question":"Mỗi ngày trong mùa khô, cây còn ở giai đoạn ươm trước khi chuyển ra lô trồng nhận bao nhiêu nước?","answer":null,"sources":["orchard_a"],"evidence":["1,5 lít nước mỗi ngày"],"tags":["balanced","orchard"]}
+{"id":"attribute-orchard-broad","question":"So sánh lượng nước tưới cây giống nhà ươm và cây đã chuyển ra lô trồng.","answer":null,"sources":["orchard_a","orchard_b"],"evidence":["1,5 lít nước mỗi ngày","8 lít nước mỗi ngày"],"tags":["broad","orchard"]}
+{"id":"attribute-orchard-negative-1","question":"Cây giống nhà ươm cần bao nhiêu gam phân đạm mỗi ngày?","answer":null,"sources":[],"evidence":[],"tags":["negative","orchard"]}
+{"id":"attribute-orchard-negative-2","question":"Cây đã chuyển ra lô trồng được tưới bao nhiêu nước vào mùa mưa?","answer":null,"sources":[],"evidence":[],"tags":["negative","orchard"]}
+{"id":"attribute-theater-short","question":"thời hạn trả trang phục thuê","answer":null,"sources":["theater_a"],"evidence":["36 giờ"],"tags":["short","theater"]}
+{"id":"attribute-theater-lexical","question":"TH-753","answer":null,"sources":["theater_b"],"evidence":["72 giờ"],"tags":["lexical","theater"]}
+{"id":"attribute-theater-balanced","question":"Sau khi kết thúc biểu diễn, đồ mặc của diễn viên đi thuê phải được hoàn trả trong bao lâu?","answer":null,"sources":["theater_a"],"evidence":["36 giờ"],"tags":["balanced","theater"]}
+{"id":"attribute-theater-broad","question":"So sánh thời hạn trả trang phục thuê và đạo cụ gỗ thuê.","answer":null,"sources":["theater_a","theater_b"],"evidence":["36 giờ","72 giờ"],"tags":["broad","theater"]}
+{"id":"attribute-theater-negative-1","question":"Phí trả muộn trang phục thuê là bao nhiêu đồng?","answer":null,"sources":[],"evidence":[],"tags":["negative","theater"]}
+{"id":"attribute-theater-negative-2","question":"Thời hạn trả đạo cụ kim loại thuê là bao lâu?","answer":null,"sources":[],"evidence":[],"tags":["negative","theater"]}
+{"id":"attribute-ceramic-short","question":"nhiệt độ lò nung thử mẫu gốm","answer":null,"sources":["ceramic_a"],"evidence":["760 độ C"],"tags":["short","ceramic"]}
+{"id":"attribute-ceramic-lexical","question":"CE-964","answer":null,"sources":["ceramic_b"],"evidence":["1180 độ C"],"tags":["lexical","ceramic"]}
+{"id":"attribute-ceramic-balanced","question":"Ở công đoạn nung để kiểm tra mẫu, trước lúc giữ nhiệt, lò cần đạt nhiệt độ bao nhiêu?","answer":null,"sources":["ceramic_a"],"evidence":["760 độ C"],"tags":["balanced","ceramic"]}
+{"id":"attribute-ceramic-broad","question":"So sánh nhiệt độ lò nung thử mẫu và lò nung sản phẩm hoàn thiện.","answer":null,"sources":["ceramic_a","ceramic_b"],"evidence":["760 độ C","1180 độ C"],"tags":["broad","ceramic"]}
+{"id":"attribute-ceramic-negative-1","question":"Lò nung thử mẫu gốm giữ nhiệt trong bao nhiêu phút?","answer":null,"sources":[],"evidence":[],"tags":["negative","ceramic"]}
+{"id":"attribute-ceramic-negative-2","question":"Tủ sấy phôi gốm sử dụng dòng điện bao nhiêu ampe?","answer":null,"sources":[],"evidence":[],"tags":["negative","ceramic"]}

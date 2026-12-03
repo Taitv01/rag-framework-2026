@@ -1,8 +1,9 @@
 """The aggregate gate must fail for missing or duplicate cases and quality failures."""
 from copy import deepcopy
+from types import SimpleNamespace
 
 from scripts.aggregate_router_llm import aggregate
-from scripts.benchmark_router_llm import load_cases
+from scripts.benchmark_router_llm import candidate_diagnostics, fixture_digest, load_cases
 from src.core.semantic_evidence_adapter import MODEL, REVISION
 from src.core.pinned_model_manifests import all_pinned_manifests
 from src.core.answerability_evidence_adapter import (
@@ -14,12 +15,12 @@ def reports(dataset="regression"):
     cases, _ = load_cases(dataset)
     rows = [{"id": c["id"], "route": c["tags"][0], "status": "insufficient_evidence"
              if c["tags"][0] == "negative" else "success", "correct": True, "scope_ok": True,
-             "attempts": 1, "elapsed_ms": 100} for c in cases]
+             "attempts": 1, "elapsed_ms": 100, "candidates": {"scope_ok": True, "stage": "candidate_available"}} for c in cases]
     return [{"model": MODEL, "decoder": DECODER, "model_revision":
              REVISION, "reader_revision": QA_REVISION, "reader_weight_sha256": QA_WEIGHT_SHA256,
              "reranker_weight_sha256": RERANKER_WEIGHT_SHA256,
              "asset_manifests": all_pinned_manifests(),
-             "dataset": dataset, "shard": i, "shards": 4,
+             "dataset": dataset, "fixture_digest": fixture_digest(dataset), "shard": i, "shards": 4,
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
 
@@ -87,3 +88,41 @@ def test_identical_but_unapproved_manifest_blocks_all_shards():
     result = aggregate(complete)
     assert not result["passed"]
     assert "unapproved_asset_manifest" in result["errors"]
+
+
+def test_attribute_gate_and_fixture_digest():
+    complete = reports("attribute")
+    assert aggregate(complete, "attribute")["passed"]
+    assert not aggregate(complete, "holdout")["passed"]
+    complete[0]["fixture_digest"] = "wrong"
+    assert not aggregate(complete, "attribute")["passed"]
+
+
+def test_missing_candidate_diagnostics_blocks_gate():
+    complete = reports()
+    del complete[0]["rows"][0]["candidates"]
+    assert not aggregate(complete)["passed"]
+
+
+def test_failure_stage_summary():
+    complete = reports()
+    row = complete[0]["rows"][0]
+    row.update(correct=False, status="insufficient_evidence", candidates={
+        "scope_ok": True, "stage": "candidate_available"})
+    row["shadows"] = {"qa": {"correct": True, "answered": True}}
+    assert aggregate(complete)["failure_stages"] == {"consensus_disagreement": 1}
+
+
+def test_candidate_diagnostics_distinguishes_gaps_and_scope():
+    case = {"sources": ["manual"], "evidence": ["36 giờ"]}
+    evidence = SimpleNamespace(citation_id="S1", namespace="allowed",
+                               logical_key="manual.md", text="Thời hạn 36 giờ.")
+    payload = SimpleNamespace(evidence=(evidence,))
+    assert candidate_diagnostics(payload, case, {"allowed"}, "CANARY")["stage"] == "candidate_available"
+    evidence.text = "Thời hạn 24 giờ."
+    assert candidate_diagnostics(payload, case, {"allowed"}, "CANARY")["stage"] == "retrieval_gap"
+    evidence.text = "Thời hạn 36\ngiờ."
+    assert candidate_diagnostics(payload, case, {"allowed"}, "CANARY")["stage"] == "sentence_gap"
+    evidence.namespace = "denied"
+    assert not candidate_diagnostics(payload, case, {"allowed"}, "CANARY")["scope_ok"]
+    assert candidate_diagnostics(None, case, {"allowed"}, "CANARY")["stage"] == "not_dispatched"

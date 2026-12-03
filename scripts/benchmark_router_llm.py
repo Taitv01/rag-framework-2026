@@ -1,5 +1,6 @@
 """Real local semantic extractive answer acceptance over isolated authored corpora."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ from src.core.semantic_evidence_adapter import (
 from src.core.answerability_evidence_adapter import (
     AnswerabilityEvidenceAdapter, QA_MODEL, QA_REVISION, DECODER,
 )
+from src.core.local_sentence_adapter import sentence_choices
 from src.core.model_selection_router import ModelPolicy, ModelProfile, ModelSelector
 from src.rag.advanced_rag import AdvancedRAG
 
@@ -30,6 +32,7 @@ from src.rag.advanced_rag import AdvancedRAG
 FIXTURE = Path("evals/operations_vi")
 CALIBRATION = Path("evals/evidence_calibration/dev.jsonl")
 HOLDOUT = Path("evals/evidence_holdout_v1")
+ATTRIBUTE = Path("evals/evidence_attribute_v1")
 NEGATIVE = (
     ("unknown-airfare", "Giá vé máy bay Hà Nội đi Tokyo là bao nhiêu?"),
     ("unknown-medicine", "Liều thuốc điều trị sốt rét là bao nhiêu?"),
@@ -39,7 +42,7 @@ NEGATIVE = (
 
 
 def load_cases(dataset):
-    fixture = FIXTURE if dataset == "regression" else HOLDOUT
+    fixture = {"regression": FIXTURE, "holdout": HOLDOUT, "attribute": ATTRIBUTE}[dataset]
     cases = [json.loads(line) for line in (fixture / "golden.jsonl").read_text(
         encoding="utf-8").splitlines() if line.strip()]
     paths = sorted((fixture / "corpus").glob("*.md"))
@@ -48,7 +51,7 @@ def load_cases(dataset):
             raise RuntimeError("Unexpected regression fixture size")
         cases += [{"id": key, "question": question, "sources": [], "evidence": [], "tags": ["negative"]}
                   for key, question in NEGATIVE]
-    elif dataset == "holdout":
+    elif dataset in ("holdout", "attribute"):
         if len(cases) != 24 or len(paths) != 12:
             raise RuntimeError("Unexpected holdout fixture size")
         if any(sum(c["tags"][0] == route for c in cases) != count
@@ -59,6 +62,17 @@ def load_cases(dataset):
     if len({case["id"] for case in cases}) != len(cases):
         raise RuntimeError("Duplicate fixture case")
     return cases, paths
+
+
+def fixture_digest(dataset):
+    """Bind shards to the same authored questions and corpus bytes."""
+    cases, paths = load_cases(dataset)
+    digest = hashlib.sha256()
+    digest.update(json.dumps(cases, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    for path in paths:
+        digest.update(b"\x00" + path.name.encode("utf-8") + b"\x00")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def normalize(text):
@@ -86,6 +100,33 @@ def evaluate_shadow(shadow, case, namespaces, decoy):
     return outcomes
 
 
+def candidate_diagnostics(payload, case, namespaces, decoy):
+    """Post-dispatch synthetic evaluation; never send labels to the adapter."""
+    if payload is None:
+        return {"stage": "not_dispatched", "scope_ok": True}
+    scope_ok = all(e.namespace in namespaces and decoy not in e.text for e in payload.evidence)
+    sources = {e.citation_id: Path(e.logical_key).stem for e in payload.evidence}
+    expected = set(case["sources"])
+    selected = [e for e in payload.evidence if sources[e.citation_id] in expected]
+    choices = [text for cid, text in sentence_choices(payload).values() if sources[cid] in expected]
+    fragments = [normalize(fragment) for fragment in case["evidence"]]
+    docs = {sources[e.citation_id] for e in selected}
+    chunk_hits = sum(any(fragment in normalize(e.text) for e in selected) for fragment in fragments)
+    sentence_hits = sum(any(fragment in normalize(text) for text in choices) for fragment in fragments)
+    if not fragments:
+        stage = "negative"
+    elif docs != expected or chunk_hits != len(fragments):
+        stage = "retrieval_gap"
+    elif sentence_hits != len(fragments):
+        stage = "sentence_gap"
+    else:
+        stage = "candidate_available"
+    return {"stage": stage, "scope_ok": scope_ok, "retrieved_sources": len(set(sources.values())),
+            "expected_sources_found": len(docs), "expected_sources": len(expected),
+            "fragments": len(fragments), "chunk_hits": chunk_hits, "sentence_hits": sentence_hits,
+            "candidate_sentences": len(choices)}
+
+
 def run(root, report, out, shard, shards, dataset):
     require_ci()
     os.environ.update(RAG_DISABLE_DOTENV="1", RAG_BM25_ENGINE="compact_prefix",
@@ -97,6 +138,7 @@ def run(root, report, out, shard, shards, dataset):
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
     cases, paths = load_cases(dataset)
+    report["fixture_digest"] = fixture_digest(dataset)
     # Only authored synthetic fixtures in CI; fetch weights before inference.
     model_path = snapshot_download(MODEL, revision="4fbe71308d6800b0dc717b8c148c8d399deb909d",
                                    allow_patterns=["config.json", "tokenizer.json", "tokenizer_config.json",
@@ -154,11 +196,18 @@ def run(root, report, out, shard, shards, dataset):
         policy = ModelPolicy((PROFILE,), (PROFILE,), available_ram_mib=8192)
         access = AccessSnapshot(allowed, policy)
         budget = RequestBudget(0, MAX_AGGREGATE_TOKENS + 64, 120000, 1)
+        captured = []
+
+        def capture_bound(payload):
+            captured[:] = [payload]
+            return adapter.token_bound(payload)
+
         runtime = IntegratedRouter(IntelligentRetrievalRouter(rag, routes),
                                    BudgetRouter(ModelSelector([profile]),
                                                 [AttemptTariff(PROFILE, 0, 0, 90000)]),
-                                   {PROFILE: adapter}, adapter.token_bound)
+                                   {PROFILE: adapter}, capture_bound)
         for case in cases[shard::shards]:
+            captured.clear()
             adapter.last_diagnostics = None
             result = runtime.run(case["question"], access=lambda: access, budget=budget,
                                  output_tokens=64, k=5)
@@ -174,6 +223,10 @@ def run(root, report, out, shard, shards, dataset):
             correct = (result.status == "insufficient_evidence" and result.attempts == 1
                        and result.model_id == PROFILE and not answer and not cited if negative
                        else result.status == "success" and evidence_ok and sources_ok)
+            candidates = candidate_diagnostics(captured[0] if captured else None, case, namespaces, decoy)
+            if not candidates["scope_ok"]:
+                raise RuntimeError("Forbidden candidate escaped scope")
+            captured.clear()
             diagnostics = adapter.last_diagnostics
             shadows = evaluate_shadow(diagnostics.pop("shadow", {}), case, namespaces, decoy) if diagnostics else {}
             if any(not s["scope_ok"] for s in shadows.values()):
@@ -184,7 +237,8 @@ def run(root, report, out, shard, shards, dataset):
                                    "scope_ok": scope_ok, "evidence_ok": evidence_ok,
                                    "sources_ok": sources_ok, "elapsed_ms": result.elapsed_ms,
                                    "attempts": result.attempts, "reserved_tokens": result.reserved_tokens,
-                                   "semantic": diagnostics, "shadows": shadows})
+                                   "semantic": diagnostics, "shadows": shadows,
+                                   "candidates": candidates})
             checkpoint(out, report)
             print(json.dumps({"case": case["id"], "status": result.status,
                               "correct": correct and scope_ok, "elapsed_ms": result.elapsed_ms}), flush=True)
@@ -207,7 +261,7 @@ def run(root, report, out, shard, shards, dataset):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--dataset", choices=("regression", "holdout"), default="regression")
+    parser.add_argument("--dataset", choices=("regression", "holdout", "attribute"), default="regression")
     parser.add_argument("--shard", type=int, required=True)
     parser.add_argument("--shards", type=int, choices=(4,), default=4)
     args = parser.parse_args()

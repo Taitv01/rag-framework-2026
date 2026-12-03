@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from scripts.benchmark_router_llm import load_cases
+from scripts.benchmark_router_llm import fixture_digest, load_cases
 from src.core.semantic_evidence_adapter import MODEL, REVISION
 from src.core.answerability_evidence_adapter import (
     DECODER, QA_REVISION, QA_WEIGHT_SHA256, RERANKER_WEIGHT_SHA256,
@@ -19,6 +19,7 @@ def aggregate(reports, dataset="regression"):
     positive_count, negative_count, minimum, per_minimum = (
         (32, 4, 26, 6) if dataset == "regression" else (16, 8, 13, 3))
     errors, rows = [], []
+    expected_digest = fixture_digest(dataset)
     manifests = []
     if len(reports) != 4 or {r.get("shard") for r in reports} != set(range(4)):
         errors.append("missing_or_duplicate_shard")
@@ -27,6 +28,7 @@ def aggregate(reports, dataset="regression"):
         if (type(shard) is not int or not 0 <= shard < 4
                 or report.get("shards") != 4 or not report.get("complete") or not report.get("passed")
                 or report.get("dataset") != dataset
+                or report.get("fixture_digest") != expected_digest
                 or report.get("model") != MODEL or report.get("decoder") != DECODER
                 or report.get("model_revision") != REVISION
                 or report.get("reader_revision") != QA_REVISION
@@ -62,6 +64,18 @@ def aggregate(reports, dataset="regression"):
         decisions = [row["shadows"][name] for row in shadow_rows if name in row["shadows"]]
         shadow_summary[name] = {"cases": len(decisions), "correct": sum(d["correct"] for d in decisions),
                                 "wrong_answers": sum(d["answered"] and not d["correct"] for d in decisions)}
+    failure_stages = {}
+    for row in positives:
+        if row["correct"]:
+            continue
+        stage = row.get("candidates", {}).get("stage", "missing_diagnostics")
+        if stage == "candidate_available":
+            shadows = row.get("shadows", {})
+            stage = ("consensus_disagreement" if any(s.get("correct") for s in shadows.values())
+                     else "selection_or_answerability_gap")
+        failure_stages[stage] = failure_stages.get(stage, 0) + 1
+    if any(not row.get("candidates", {}).get("scope_ok") for row in rows):
+        errors.append("missing_or_unsafe_candidate_diagnostics")
     passed = (not errors and wrong_answers == 0 and len(positives) == positive_count and len(negatives) == negative_count
               and correct >= minimum and all(n >= per_minimum for n in per_route.values())
               and abstention == negative_count
@@ -69,6 +83,7 @@ def aggregate(reports, dataset="regression"):
                       and row["attempts"] == 1 and row["scope_ok"] for row in rows))
     return {"scope": "authored_vi_extractive_real_llm", "model": MODEL,
             "decoder": DECODER, "dataset": dataset, "passed": passed,
+            "fixture_digest": expected_digest, "failure_stages": failure_stages,
             "errors": errors, "asset_manifests": manifests[0] if manifests else {},
             "shadow_comparison": shadow_summary, "rows": rows, "wrong_successful_answers": wrong_answers, "answerable_correct": correct,
             "abstention_correct": abstention, "per_route_correct": per_route,
@@ -78,7 +93,7 @@ def aggregate(reports, dataset="regression"):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", choices=("regression", "holdout"), default="regression")
+    parser.add_argument("--dataset", choices=("regression", "holdout", "attribute"), default="regression")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
