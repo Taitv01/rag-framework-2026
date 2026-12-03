@@ -7,16 +7,9 @@ PROFILES = {"quick": 100, "executive": 500, "standard": 2000, "deep": 5000,
             "comprehensive": 20000}
 
 
-def assemble_candidates(chapters, report, *, profile="standard"):
-    """Validate original coverage; select whole claims within a word cap.
-
-    Round-robin chapter coverage, then restore source order. No new prose,
-    semantic certification, minimum length or guaranteed chapter coverage.
-    Report omissions. Word counts use the repository Unicode word heuristic.
-    """
+def _validated_candidates(chapters, report):
+    """Validate full candidate report before selection or independent review."""
     chars = _check_chapters(chapters)
-    if not isinstance(profile, str) or profile not in PROFILES:
-        raise ValueError("Invalid summary profile")
     if (not isinstance(report, dict) or report.get("schema") != SCHEMA
             or report.get("complete") is not True or report.get("semantic_verified") is not False):
         raise ValueError("Invalid candidate report")
@@ -77,6 +70,14 @@ def assemble_candidates(chapters, report, *, profile="standard"):
     if cursor != len(rows) or any(type(report.get(k)) is not int or report[k] != v for k, v in expected.items()):
         raise ValueError("Candidate accounting mismatch")
 
+    return chapter_rows, total_claims, len(rows)
+
+
+def assemble_candidates(chapters, report, *, profile="standard"):
+    """Select whole validated claims with balanced chapter coverage and word cap."""
+    if not isinstance(profile, str) or profile not in PROFILES:
+        raise ValueError("Invalid summary profile")
+    chapter_rows, total_claims, window_count = _validated_candidates(chapters, report)
     selected = [[] for _ in chapters]
     used = 0
     selected_windows = set()
@@ -102,7 +103,7 @@ def assemble_candidates(chapters, report, *, profile="standard"):
     return {"schema": "book-candidate-assembly-v1", "profile": profile,
             "word_cap": PROFILES[profile], "word_count": used, "semantic_verified": False,
             "source_complete": True, "selected_claims": count, "omitted_claims": total_claims-count,
-            "omitted_windows": len(rows)-len(selected_windows),
+            "omitted_windows": window_count-len(selected_windows),
             "omitted_chapters": tuple(c.key for c, items in zip(chapters, selected) if not items),
             "chapters": tuple({"key": c.key, "title": c.title, "claims": tuple(items)}
                               for c, items in zip(chapters, selected))}

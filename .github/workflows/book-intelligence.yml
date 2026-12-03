@@ -11,6 +11,7 @@ on:
       - "tests/test_book_checkpoint.py"
       - "tests/test_book_abstractive.py"
       - "tests/test_book_synthesis.py"
+      - "tests/test_book_evidence_review.py"
       - "scripts/benchmark_book_abstractive.py"
       - "scripts/benchmark_book_checkpoint.py"
       - "scripts/benchmark_book_windows.py"
@@ -36,7 +37,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: python -m pytest -v tests/test_book_intelligence.py tests/test_book_windowed_summary.py tests/test_book_structure.py tests/test_book_formats.py tests/test_book_checkpoint.py tests/test_book_abstractive.py tests/test_book_synthesis.py
+      - run: python -m pytest -v tests/test_book_intelligence.py tests/test_book_windowed_summary.py tests/test_book_structure.py tests/test_book_formats.py tests/test_book_checkpoint.py tests/test_book_abstractive.py tests/test_book_synthesis.py tests/test_book_evidence_review.py
       - run: python -m scripts.benchmark_book_intelligence --out book-intelligence.json
       - run: python -m scripts.benchmark_book_windows --out book-windows.json
       - run: python -m scripts.benchmark_book_checkpoint --out book-checkpoint.json

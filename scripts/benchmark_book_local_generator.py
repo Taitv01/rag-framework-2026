@@ -124,7 +124,7 @@ def run(report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--mode", choices=("baseline", "numbered"), default="baseline")
+    parser.add_argument("--mode", choices=("baseline", "numbered", "guarded"), default="baseline")
     args = parser.parse_args()
     report = {"scope": "real_cpu_model_structural_pilot", "model": MODEL, "revision": REVISION,
               "prompt_mode": args.mode, "real_model": True, "semantic_verified": False, "complete": False,
