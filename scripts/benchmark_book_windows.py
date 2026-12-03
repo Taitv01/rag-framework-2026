@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import time
 
-from src.books.windowed_summary import summarize_windows
+from src.books.windowed_summary import reduce_windows, summarize_windows
 from src.core.book_intelligence import BookChapter, verify_excerpt
 
 
@@ -37,7 +37,17 @@ def run():
         expected = sum(len(chapter.text) for chapter in chapters)
         if result["characters_scanned"] != expected or result["sentences_scanned"] != len(chapters) * (size + 1):
             raise ValueError("Incomplete source accounting")
-        rows.append({"chapters": len(chapters), "characters": expected,
+        reduced = reduce_windows(chapters, result, lambda text: len(text.encode("utf-8")),
+                                 max_units=4096, max_sentences=128)
+        if len(reduced["chapters"]) != len(chapters):
+            raise ValueError("Incomplete reduction")
+        overview_citations = 0
+        for chapter, row in zip(chapters, reduced["chapters"]):
+            if row["key"] != chapter.key or not all(verify_excerpt(e, chapter) for e in row["outline"]):
+                raise ValueError("Invalid reduction provenance")
+            overview_citations += len(row["outline"])
+        rows.append({"overview_citations": overview_citations,
+                     "chapters": len(chapters), "characters": expected,
                      "sentences": result["sentences_scanned"], "windows": result["window_count"],
                      "verified_citations": citations, "latency_ms": elapsed})
     return {"scope": "synthetic_window_coverage_utf8_byte_budget", "passed": True, "cases": rows}

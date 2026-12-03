@@ -46,7 +46,17 @@ def run_level(retriever, cases, workers):
     def query(case):
         question, target, group = case
         start = time.perf_counter()
-        docs = retriever.hybrid_search(question, k=5, filter={"group": group})
+        try:
+            docs = retriever.hybrid_search(question, k=5, filter={"group": group})
+        except Exception as exc:
+            # Synthetic CI only: never emit query or exception message here.
+            print("RAG_LOAD_FAILURE " + json.dumps({
+                "workers": workers, "route": plan_hybrid(question, 5).route,
+                "elapsed_ms": (time.perf_counter()-start)*1000,
+                "exception": type(exc).__name__,
+                "cause": type(exc.__cause__ or exc.__context__).__name__,
+            }), file=sys.stderr, flush=True)
+            raise
         elapsed = (time.perf_counter() - start) * 1000
         ids = [d.metadata["source"] for d in docs]
         valid = 0 < len(docs) <= 5 and all(d.metadata["group"] == group for d in docs)
@@ -233,8 +243,13 @@ def main():
                                            capture_output=True, text=True, timeout=1500)
                 if completed.returncode:
                     print(completed.stderr[-8000:], file=sys.stderr)
+                    diagnostics = []
+                    for line in completed.stderr.splitlines():
+                        if line.startswith("RAG_LOAD_FAILURE ") and len(diagnostics) < 80:
+                            diagnostics.append(json.loads(line.removeprefix("RAG_LOAD_FAILURE ")))
                     report["failures"].append({"mode": mode, "reason": "worker_failed",
-                                               "returncode": completed.returncode})
+                                               "returncode": completed.returncode,
+                                               "request_diagnostics": diagnostics})
                     raise RuntimeError("Load worker failed")
                 reports[mode] = json.loads(completed.stdout.strip().splitlines()[-1])
             except subprocess.TimeoutExpired:

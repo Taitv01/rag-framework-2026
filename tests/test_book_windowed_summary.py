@@ -1,7 +1,7 @@
 import pytest
 
 from src.books.structure import parse_markdown
-from src.books.windowed_summary import summarize_windows
+from src.books.windowed_summary import reduce_windows, summarize_windows
 from src.core.book_intelligence import BookChapter, verify_excerpt
 
 
@@ -51,3 +51,41 @@ def test_no_silent_loss_of_whitespace():
     chapters = [BookChapter("a", "A", "Một câu. " + " " * 100 + "Hai câu.")]
     with pytest.raises(ValueError, match="Indivisible"):
         summarize_windows(chapters, byte_count, max_chars=32)
+
+
+
+def test_verified_reduction_full_chapter_coverage():
+    chapters = [BookChapter("a", "Quản lý", "Một câu. " * 100 + "Kết luận quản lý."),
+                BookChapter("b", "Tổ chức", "Hai câu. " * 100 + "Kết luận tổ chức.")]
+    report = summarize_windows(chapters, byte_count, max_sentences=8)
+    reduced = reduce_windows(chapters, report, byte_count, max_sentences=8)
+    assert reduced["window_count"] == report["window_count"]
+    assert reduced["sentences_scanned"] == 202
+    assert [r["key"] for r in reduced["chapters"]] == ["a", "b"]
+    for chapter, record in zip(chapters, reduced["chapters"]):
+        assert len(record["outline"]) == 4
+        assert all(verify_excerpt(e, chapter) for e in record["outline"])
+    assert reduced == reduce_windows(chapters, report, byte_count, max_sentences=8)
+
+
+@pytest.mark.parametrize("mutation", ["gap", "stale", "wrong_units", "forged_excerpt", "wrong_total", "reorder"])
+def test_reduction_rejects_corrupted_report(mutation):
+    from dataclasses import replace
+    chapters = [BookChapter("a", "Sách", "Một câu. Hai câu. Ba câu. Bốn câu.")]
+    report = summarize_windows(chapters, byte_count, max_sentences=1)
+    windows = list(report["windows"])
+    if mutation == "gap":
+        windows.pop(1)
+    elif mutation == "stale":
+        chapters[0] = replace(chapters[0], text=chapters[0].text+" Mới.")
+    elif mutation == "wrong_units":
+        windows[0] = replace(windows[0], input_units=1)
+    elif mutation == "forged_excerpt":
+        windows[0] = replace(windows[0], outline=(replace(windows[0].outline[0], text="Sai."),))
+    elif mutation == "wrong_total":
+        report["sentences_scanned"] += 1
+    elif mutation == "reorder":
+        windows.reverse()
+    report["windows"] = tuple(windows)
+    with pytest.raises(ValueError):
+        reduce_windows(chapters, report, byte_count, max_sentences=1)
