@@ -102,11 +102,13 @@ def run(report):
                     row["passed"] = False
             except (ValueError, TimeoutError) as exc:
                 row["error_type"] = type(exc).__name__
+                row["error_message"] = str(exc)[:200]
             row["elapsed_ms"] = (time.perf_counter() - start) * 1000
             report["cases"].append(row)
         report.update(budget.report(), peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024)
     report["complete"] = len(report["cases"]) == len(CASES)
-    report["passed"] = report["complete"] and all(row["passed"] for row in report["cases"])
+    report["failed_case_ids"] = [row["id"] for row in report["cases"] if not row["passed"]]
+    report["passed"] = report["complete"] and not report["failed_case_ids"]
 
 
 def main():
