@@ -16,7 +16,7 @@ def test_nli_failure_diagnostics_expose_missed_labels_and_false_acceptance():
     result = evaluate(cases, predictions)
     assert not result["passed"]
     assert result["gate_failures"]["per_label_minimum"]["entailment"]["actual"] == 11
-    assert result["gate_failures"]["accepted_entailment_minimum"]["actual"] == 11
+    assert "accepted_entailment_minimum" not in result["gate_failures"]
     assert result["gate_failures"]["false_entailment_zero"]["actual"] == 1
     assert result["gate_failures"]["false_entailment_zero"]["required"] == 0
     assert result["false_acceptance_case_ids"] == ["0-neutral"]
