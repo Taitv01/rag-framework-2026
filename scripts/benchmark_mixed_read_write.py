@@ -15,6 +15,7 @@ import uuid
 import numpy as np
 
 from scripts.benchmark_retrieval_load import require_ci
+from scripts.qdrant_transport_diagnostics import benchmark_transport, transport_metadata
 from src.core.embeddings import DocumentCachedEmbeddings, QueryCachedEmbeddings
 from src.rag.advanced_rag import AdvancedRAG
 from tests.fakes import HashEmbeddings
@@ -225,11 +226,13 @@ def main():
     parser.add_argument("--optimization-ab", action="store_true")
     args = parser.parse_args()
     require_ci()
-    report = {"scope": "synthetic_mixed_transaction_profile", "passed": False, "rows": [], "failures": []}
+    report = {"scope": "synthetic_mixed_transaction_profile", "passed": False, "rows": [], "failures": [],
+              "transport": transport_metadata()}
     try:
         for mode in (("guarded", "optimized") if args.optimization_ab else ("legacy", "guarded")):
-            report["rows"].append(run(args.documents, mode, args.cycles, args.readers_per_cycle, args.workers,
-                                      failure_report=report["failures"]))
+            with benchmark_transport():
+                report["rows"].append(run(args.documents, mode, args.cycles, args.readers_per_cycle, args.workers,
+                                          failure_report=report["failures"]))
         if args.optimization_ab:
             baseline, candidate = report["rows"]
             ratio = candidate["writer_phases"]["_refresh_retriever"]["total_ms"] / baseline["writer_phases"]["_refresh_retriever"]["total_ms"]

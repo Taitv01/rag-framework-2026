@@ -7,45 +7,20 @@ from pathlib import Path
 import resource
 import time
 
-from src.core.local_model_assets import verify_snapshot_manifest
+from src.core.local_model_assets import verify_locked_snapshot
+from src.core.nli_model_manifest import nli_manifest
 from src.core.nli_evidence_pilot import LABELS, evaluate
 
 MODEL = "MoritzLaurer/mDeBERTa-v3-base-mnli-xnli"
 REVISION = "704310ca0bb8eb15bca150fc1e11083cd423dd02"
-PINS = {
-    "model.safetensors": "65af59b1ff4450b09ecbf13ca35c840dbf038b26ff8e10e5ea89ca724828ed1e",
-    "spm.model": "13c8d666d62a7bc4ac8f040aab68e942c861f93303156cc28f5c7e885d86d6e3",
-    "tokenizer.json": "3aca3ce69a0a35aeb144a52c4f1d41c4246b8785f8f398315cc8fb6b24057810",
-}
-FILES = frozenset(PINS) | {"config.json", "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json"}
 FIXTURE = Path("evals/nli_vi_pilot_v1/pairs.jsonl")
-
-
-def upstream_records(info):
-    if info.sha != REVISION:
-        raise ValueError("Unexpected model revision")
-    records = {}
-    for sibling in info.siblings:
-        name = sibling.rfilename
-        if name not in FILES:
-            continue
-        if sibling.lfs is not None:
-            algorithm, digest = "sha256", sibling.lfs.sha256
-        else:
-            algorithm, digest = "git-blob-sha1", sibling.blob_id
-        if name in PINS and (algorithm != "sha256" or digest != PINS[name]):
-            raise ValueError("Published pin mismatch")
-        records[name] = {"size": sibling.size, "algorithm": algorithm, "digest": digest}
-    if set(records) != FILES:
-        raise ValueError("Incomplete upstream asset metadata")
-    return records
 
 
 def run(report):
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RAG_NLI_PILOT_ISOLATED") != "1":
         raise RuntimeError("Pilot must run in isolated CI")
     import torch
-    from huggingface_hub import HfApi, snapshot_download
+    from huggingface_hub import snapshot_download
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
     torch.set_num_threads(2)
@@ -54,14 +29,16 @@ def run(report):
     cases = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
     report["fixture_sha256"] = hashlib.sha256(data).hexdigest()
     start = time.perf_counter()
-    info = HfApi().model_info(MODEL, revision=REVISION, files_metadata=True, token=False)
-    records = upstream_records(info)
-    path = snapshot_download(MODEL, revision=REVISION, allow_patterns=sorted(FILES), token=False)
-    report["asset_manifest"] = verify_snapshot_manifest(path, REVISION, records, PINS["model.safetensors"])
-    tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True,
+    manifest = nli_manifest()
+    path = snapshot_download(MODEL, revision="704310ca0bb8eb15bca150fc1e11083cd423dd02",
+                             allow_patterns=sorted(manifest), token=False)
+    report["asset_manifest"] = verify_locked_snapshot(path, REVISION, manifest)
+    tokenizer = AutoTokenizer.from_pretrained(path, revision="704310ca0bb8eb15bca150fc1e11083cd423dd02",
+                                               local_files_only=True,
                                                trust_remote_code=False, use_fast=True)
     model = AutoModelForSequenceClassification.from_pretrained(
-        path, local_files_only=True, trust_remote_code=False,
+        path, revision="704310ca0bb8eb15bca150fc1e11083cd423dd02",
+        local_files_only=True, trust_remote_code=False,
         use_safetensors=True, torch_dtype=torch.float32).eval()
     if model.config.model_type != "deberta-v2" or model.config.num_labels != 3:
         raise ValueError("Unexpected model architecture")

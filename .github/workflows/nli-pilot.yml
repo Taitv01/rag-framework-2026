@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "src/core/nli_evidence_pilot.py"
+      - "src/core/nli_model_manifest.py"
       - "src/core/local_model_assets.py"
       - "scripts/benchmark_nli_pilot.py"
       - "tests/test_nli_evidence_pilot.py"

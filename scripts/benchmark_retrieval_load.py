@@ -18,6 +18,7 @@ import uuid
 import numpy as np
 from langchain_core.documents import Document
 
+from scripts.qdrant_transport_diagnostics import benchmark_transport, transport_metadata
 from src.core.adaptive_hybrid import plan_hybrid
 from src.core.embeddings import DocumentCachedEmbeddings, QueryCachedEmbeddings
 from src.core.retriever import RetrieverManager
@@ -216,22 +217,34 @@ def main():
     require_ci()
     if args.worker:
         # Application logging goes to stderr; only structured report on stdout.
-        print(json.dumps(worker(args.worker, args.documents)))
+        with benchmark_transport():
+            print(json.dumps(worker(args.worker, args.documents)))
         return 0
     if not args.out:
         parser.error("--out required")
     reports = {}
-    for mode in MODES:
-        completed = subprocess.run([sys.executable, "-m", "scripts.benchmark_retrieval_load",
-                                    "--documents", str(args.documents), "--worker", mode],
-                                   capture_output=True, text=True, timeout=1500)
-        if completed.returncode:
-            print(completed.stderr[-8000:], file=sys.stderr)
-            raise RuntimeError("Load worker failed")
-        reports[mode] = json.loads(completed.stdout.strip().splitlines()[-1])
-    report = evaluate_reports(reports, args.documents)
-    args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps(report, indent=2))
+    report = {"scope": "synthetic_server_qdrant_warm_query_load", "documents": args.documents,
+              "passed": False, "reports": reports, "transport": transport_metadata(), "failures": []}
+    try:
+        for mode in MODES:
+            try:
+                completed = subprocess.run([sys.executable, "-m", "scripts.benchmark_retrieval_load",
+                                            "--documents", str(args.documents), "--worker", mode],
+                                           capture_output=True, text=True, timeout=1500)
+                if completed.returncode:
+                    print(completed.stderr[-8000:], file=sys.stderr)
+                    report["failures"].append({"mode": mode, "reason": "worker_failed",
+                                               "returncode": completed.returncode})
+                    raise RuntimeError("Load worker failed")
+                reports[mode] = json.loads(completed.stdout.strip().splitlines()[-1])
+            except subprocess.TimeoutExpired:
+                report["failures"].append({"mode": mode, "reason": "worker_timeout"})
+                raise
+        report = evaluate_reports(reports, args.documents)
+        report["transport"] = transport_metadata()
+    finally:
+        args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps(report, indent=2))
     return int(not report["passed"])
 
 

@@ -1,0 +1,66 @@
+name: Qdrant transport A B diagnostics
+
+on:
+  pull_request:
+    paths:
+      - "scripts/qdrant_transport_diagnostics.py"
+      - "scripts/benchmark_retrieval_load.py"
+      - "scripts/benchmark_mixed_read_write.py"
+      - "tests/test_qdrant_transport_diagnostics.py"
+      - ".github/workflows/qdrant-transport-ab.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [retrieval, sustained]
+        transport: [default, no_keepalive]
+    services:
+      qdrant:
+        image: qdrant/qdrant@sha256:688a2aad51c5d5321b475f797ba54d706c712988b80a20d4a56bc70b321f3649
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c ':> /dev/tcp/127.0.0.1/6333'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      RAG_DISABLE_DOTENV: "1"
+      RAG_LOAD_TEST_ISOLATED: "1"
+      QDRANT_TEST_URL: http://127.0.0.1:6333
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - run: python -m pytest -q tests/test_qdrant_transport_diagnostics.py
+      - name: Reproduce retrieval load
+        if: matrix.workload == 'retrieval'
+        env:
+          RAG_BENCHMARK_QDRANT_TRANSPORT: ${{ matrix.transport }}
+        run: python -m scripts.benchmark_retrieval_load --documents 10000 --out transport-result.json
+      - name: Reproduce sustained mixed load
+        if: matrix.workload == 'sustained'
+        env:
+          RAG_BENCHMARK_QDRANT_TRANSPORT: ${{ matrix.transport }}
+        run: python -m scripts.benchmark_mixed_read_write --documents 100000 --cycles 5 --workers 8 --readers-per-cycle 80 --out transport-result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transport-${{ matrix.workload }}-${{ matrix.transport }}
+          path: transport-result.json
+          if-no-files-found: warn
