@@ -5,6 +5,9 @@ on:
     paths:
       - "src/core/book_intelligence.py"
       - "tests/test_book_intelligence.py"
+      - "src/books/**"
+      - "tests/test_book_windowed_summary.py"
+      - "scripts/benchmark_book_windows.py"
       - "scripts/benchmark_book_intelligence.py"
       - "evals/book_intelligence_v1/**"
       - ".github/workflows/book-intelligence.yml"
@@ -27,11 +30,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: python -m pytest -v tests/test_book_intelligence.py
+      - run: python -m pytest -v tests/test_book_intelligence.py tests/test_book_windowed_summary.py tests/test_book_structure.py
       - run: python -m scripts.benchmark_book_intelligence --out book-intelligence.json
+      - run: python -m scripts.benchmark_book_windows --out book-windows.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: book-intelligence-report
-          path: book-intelligence.json
+          path: |
+            book-intelligence.json
+            book-windows.json
           if-no-files-found: warn
