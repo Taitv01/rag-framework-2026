@@ -46,6 +46,9 @@ def test_epub_spine_order_unicode_and_anchors():
     {"href": "../../../outside.xhtml"},
     {"second_linear": "no"},
     {"body": '<!DOCTYPE html [<!ENTITY a "bad">]><html><body>&a;</body></html>'},
+    {"body": '<!DOCTYPE html SYSTEM "https://example.invalid/external.dtd"><html><body>A</body></html>'},
+    {"body": '<html><body>&unknown;</body></html>'},
+    {"body": '<html><body>Broken</html>'},
     {"extra": "../outside"},
     {"extra": "META-INF/encryption.xml"},
 ])

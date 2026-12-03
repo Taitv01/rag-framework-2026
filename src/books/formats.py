@@ -9,7 +9,8 @@ from hashlib import sha256
 from io import BytesIO
 import posixpath
 from urllib.parse import unquote, urlsplit
-from xml.etree import ElementTree as ET
+from defusedxml.ElementTree import ParseError, fromstring
+from defusedxml.common import DefusedXmlException
 from zipfile import ZipFile
 
 from src.core.book_intelligence import BookChapter, MAX_CHARS, MAX_CHAPTERS
@@ -82,7 +83,10 @@ def _xml(archive, path):
     # Restrict the pilot to UTF-8 XML with no DTD/entity declarations.
     if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper() or "\x00" in text:
         raise ValueError("Unsupported XML declaration")
-    return ET.fromstring(text)
+    try:
+        return fromstring(text, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except (DefusedXmlException, ParseError) as exc:
+        raise ValueError("Unsafe or invalid EPUB XML") from exc
 
 
 def _body_text(root):

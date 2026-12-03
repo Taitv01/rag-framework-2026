@@ -101,3 +101,50 @@ def test_global_budget_preserved_across_resume(tmp_path):
         run(path, max_total_units=cap)
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT COUNT(*) FROM book_chapter").fetchone()[0] == 2
+
+
+
+def test_private_checkpoint_and_symlink_rejection(tmp_path):
+    import os
+    path = tmp_path / "job.sqlite"
+    run(path, step_limit=1)
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o077 == 0
+        path.chmod(0o644)
+        with pytest.raises(ValueError, match="permissions"):
+            run(path)
+        path.chmod(0o600)
+        link = tmp_path / "linked.sqlite"
+        link.symlink_to(path)
+        with pytest.raises(ValueError, match="trusted local file"):
+            run(link)
+
+
+def test_process_exit_during_second_chapter_then_resume(tmp_path):
+    import subprocess
+    import sys
+
+    path = tmp_path / "job.sqlite"
+    script = """
+import os
+import sys
+from src.books import checkpoint
+from src.core.book_intelligence import BookChapter
+source = [BookChapter(str(i), f"Chương {i}", "Ý chính tiếng Việt. Kết luận cuối chương.")
+          for i in range(4)]
+original = checkpoint.summarize_windows
+def interrupted(items, *args, **kwargs):
+    if items[0].key == "1":
+        os._exit(73)
+    return original(items, *args, **kwargs)
+checkpoint.summarize_windows = interrupted
+checkpoint.process_book(sys.argv[1], source, lambda text: len(text.encode("utf-8")),
+                        counter_id="utf8-v1")
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(path)],
+                            timeout=60, check=False, capture_output=True)
+    assert result.returncode == 73, result.stderr.decode("utf-8", errors="replace")
+    resumed = run(path)
+    assert resumed["complete"] and resumed["reused_chapters"] == 1
+    assert resumed["new_chapters"] == 3
+    assert resumed["result"] == reduce_windows(chapters(), summarize_windows(chapters(), counter), counter)

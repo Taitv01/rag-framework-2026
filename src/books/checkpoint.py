@@ -6,6 +6,8 @@ API, automatic retries, remote storage or malicious-database sandbox.
 """
 from contextlib import closing
 import json
+import os
+from pathlib import Path
 import sqlite3
 
 from src.books.windowed_summary import BookWindow, reduce_windows, summarize_windows
@@ -60,6 +62,25 @@ def _decode(payload, checksum, chapter, max_windows):
     return tuple(windows)
 
 
+def _open_private(db_path):
+    """Private local file, not a defense against hostile directory races."""
+    path = Path(db_path).absolute()
+    if not path.parent.is_dir() or path.is_symlink():
+        raise ValueError("Checkpoint requires a trusted local file")
+    if not path.exists():
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Invalid checkpoint file")
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise ValueError("Checkpoint file permissions must be private")
+    return sqlite3.connect(path, timeout=5)
+
+
 def process_book(db_path, chapters, count_units, *, counter_id, max_units=4096,
                  max_sentences=128, max_chars=16000, sections=2, max_windows=4096,
                  max_total_units=8_000_000, reduce_sections=4, step_limit=None):
@@ -98,15 +119,16 @@ def process_book(db_path, chapters, count_units, *, counter_id, max_units=4096,
               "max_chars": max_chars, "max_windows": max_windows}
     all_windows = []
     total_units = new = completed = 0
-    with closing(sqlite3.connect(db_path, timeout=5)) as conn:
+    with closing(_open_private(db_path)) as conn:
         # Explicit transactions, one durable commit per chapter. No WAL required.
+        conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("PRAGMA synchronous=FULL")
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("CREATE TABLE IF NOT EXISTS book_job (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT NOT NULL)")
             conn.execute("CREATE TABLE IF NOT EXISTS book_chapter (idx INTEGER PRIMARY KEY, payload TEXT NOT NULL, checksum TEXT NOT NULL)")
             row = conn.execute("SELECT identity FROM book_job WHERE id=1").fetchone()
-            indices = [r[0] for r in conn.execute("SELECT idx FROM book_chapter ORDER BY idx")]
+            indices = [r[0] for r in conn.execute("SELECT idx FROM book_chapter ORDER BY idx LIMIT ?", (len(chapters)+1,))]
             if indices != list(range(len(indices))) or len(indices) > len(chapters):
                 raise ValueError("Invalid checkpoint prefix")
             if row is None:
