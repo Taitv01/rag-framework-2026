@@ -6,6 +6,10 @@ on:
       - "src/core/book_intelligence.py"
       - "src/core/hierarchical_book_summary.py"
       - "src/core/book_semantic_scorer.py"
+      - "src/core/book_model_assets.py"
+      - "src/books/**"
+      - "tests/test_book_model_assets.py"
+      - "tests/test_book_structure.py"
       - "src/core/semantic_evidence_adapter.py"
       - "src/core/pinned_model_manifests.py"
       - "src/core/local_model_assets.py"
@@ -38,7 +42,7 @@ jobs:
           python-version: "3.12"
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e ".[dev,local-models,qdrant]"
-      - run: python -m pytest -v tests/test_hierarchical_book_summary.py tests/test_book_intelligence.py
+      - run: python -m pytest -v tests/test_hierarchical_book_summary.py tests/test_book_intelligence.py tests/test_book_model_assets.py tests/test_book_structure.py
       - run: python -m scripts.benchmark_book_semantic --out book-semantic.json
         env:
           HF_HOME: ${{ runner.temp }}/book-semantic-hf

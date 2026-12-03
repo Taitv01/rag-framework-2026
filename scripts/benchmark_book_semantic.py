@@ -9,6 +9,7 @@ import time
 
 from src.core.book_intelligence import BookChapter, analyze_book, verify_excerpt
 from src.core.hierarchical_book_summary import summarize_hierarchy
+from src.core.book_model_assets import staged_book_model
 from src.core.book_semantic_scorer import BookSemanticScorer
 from src.core.pinned_model_manifests import pinned_manifest
 from src.core.semantic_evidence_adapter import MODEL, REVISION
@@ -30,8 +31,11 @@ def run(report):
     if len(books) != 3 or any(len(book["chapters"]) != 4 for book in books):
         raise ValueError("Incomplete authored fixture")
     start = time.perf_counter()
-    model_path = snapshot_download(MODEL, revision="4fbe71308d6800b0dc717b8c148c8d399deb909d",
-                                   allow_patterns=sorted(pinned_manifest("reranker")), token=False)
+    with staged_book_model(snapshot_download, MODEL, REVISION, pinned_manifest("reranker")) as model_path:
+        _benchmark(report, books, model_path, start)
+
+
+def _benchmark(report, books, model_path, start):
     dev = [json.loads(line) for line in Path("evals/evidence_calibration/dev.jsonl")
            .read_text(encoding="utf-8").splitlines() if line.strip()]
     scorer = BookSemanticScorer(model_path, dev)
