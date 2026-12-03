@@ -13,7 +13,7 @@ import re
 
 _ALLOWED = frozenset(("config.json", "generation_config.json", "tokenizer.json",
                       "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json",
-                      "vocab.json", "merges.txt", "sentencepiece.bpe.model", "tokenizer.model",
+                      "vocab.json", "merges.txt", "sentencepiece.bpe.model", "spm.model", "tokenizer.model",
                       "model.safetensors.index.json", "chat_template.jinja"))
 _WEIGHTS = re.compile(r"model(?:-\d{5}-of-\d{5})?\.safetensors")
 _REVISION = re.compile(r"[0-9a-f]{40}")

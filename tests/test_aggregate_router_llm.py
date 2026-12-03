@@ -4,7 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
-from scripts.aggregate_router_llm import aggregate
+from scripts.aggregate_router_llm import aggregate, typed_calibration_agrees
 from scripts.benchmark_router_llm import candidate_diagnostics, fixture_digest, load_cases
 from src.core.semantic_evidence_adapter import MODEL, REVISION
 from src.core.pinned_model_manifests import all_pinned_manifests
@@ -27,7 +27,8 @@ def reports(dataset="regression"):
              "dataset": dataset, "fixture_digest": fixture_digest(dataset), "shard": i, "shards": 4,
              "joint_dev_digest": hashlib.sha256(Path("evals/evidence_calibration/joint-dev-v1.jsonl").read_bytes()).hexdigest(),
              "typed_dev_digest": hashlib.sha256(Path("evals/evidence_calibration/typed-groups-v1.jsonl").read_bytes()).hexdigest(),
-             "calibration": {"typed": {"qualified": True}},
+             "calibration": {"typed": {"qualified": True, "threshold": 0.66, "domains": 6,
+                                       "cv_positive_correct": 6, "cv_null_correct": 6, "cv_wrong_answers": 0}},
              "complete": True, "passed": True, "rows": rows[i::4]} for i in range(4)]
 
 
@@ -177,7 +178,22 @@ def test_typed_calibration_and_outcome_required():
 def test_unqualified_typed_shadow_cannot_be_accepted():
     complete = reports()
     for shard in complete:
-        shard["calibration"]["typed"]["qualified"] = False
+        shard["calibration"]["typed"].update(qualified=False, cv_positive_correct=0)
     result = aggregate(complete)
     assert result["passed"]
     assert not result["typed_counterfactual"]["would_meet_quality_floors"]
+
+
+def test_typed_calibration_float_tolerance_keeps_categorical_checks():
+    complete = reports()
+    complete[0]["calibration"]["typed"]["threshold"] += 0.000001
+    assert aggregate(complete)["passed"]
+    complete[0]["calibration"]["typed"]["threshold"] += 0.001
+    assert not aggregate(complete)["passed"]
+    complete = reports()
+    complete[0]["calibration"]["typed"]["cv_positive_correct"] = 5
+    assert not aggregate(complete)["passed"]
+    complete = reports()
+    complete[0]["calibration"]["typed"]["threshold"] = float("nan")
+    assert not typed_calibration_agrees([shard["calibration"]["typed"] for shard in complete])
+    assert not typed_calibration_agrees([{"qualified": True}] * 4)

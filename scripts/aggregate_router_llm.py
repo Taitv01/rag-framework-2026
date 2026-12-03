@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 
 from scripts.benchmark_router_llm import fixture_digest, load_cases
@@ -11,6 +12,35 @@ from src.core.answerability_evidence_adapter import (
 )
 from src.core.pinned_model_manifests import all_pinned_manifests
 from src.evaluation.benchmark import percentile
+
+
+def typed_calibration_agrees(calibrations):
+    """Exact categorical metrics; bounded absolute FP32 threshold variation."""
+    keys = {"threshold", "qualified", "domains", "cv_positive_correct",
+            "cv_null_correct", "cv_wrong_answers"}
+    if len(calibrations) != 4:
+        return False
+    for row in calibrations:
+        if not isinstance(row, dict) or set(row) != keys:
+            return False
+        if type(row["threshold"]) not in (float, int) or not math.isfinite(row["threshold"]):
+            return False
+        if not 0.5 <= row["threshold"] <= 1.02 or type(row["qualified"]) is not bool:
+            return False
+        if any(type(row[k]) is not int for k in keys - {"threshold", "qualified"}):
+            return False
+        n = row["domains"]
+        if not 6 <= n <= 12 or not all(0 <= row[k] <= n for k in ("cv_positive_correct", "cv_null_correct")):
+            return False
+        if not 0 <= row["cv_wrong_answers"] <= 2 * n:
+            return False
+        qualified = (row["cv_wrong_answers"] == 0 and row["cv_positive_correct"] * 2 >= n
+                     and row["cv_null_correct"] == n)
+        if qualified != row["qualified"]:
+            return False
+    categorical = [{k: row[k] for k in keys - {"threshold"}} for row in calibrations]
+    thresholds = [row["threshold"] for row in calibrations]
+    return all(row == categorical[0] for row in categorical) and max(thresholds) - min(thresholds) <= 1e-5
 
 
 def aggregate(reports, dataset="regression"):
@@ -54,8 +84,7 @@ def aggregate(reports, dataset="regression"):
         if any(expected_routes.get(row["id"]) != row.get("route") for row in shard_rows):
             errors.append("case_route_mismatch")
         rows.extend(shard_rows)
-    if (len(typed_calibrations) != 4 or any(not isinstance(c, dict) for c in typed_calibrations)
-            or any(c != typed_calibrations[0] for c in typed_calibrations[1:])):
+    if not typed_calibration_agrees(typed_calibrations):
         errors.append("typed_calibration_mismatch")
     if len(manifests) != 4 or any(m != manifests[0] for m in manifests[1:]):
         errors.append("asset_manifest_mismatch")
@@ -132,6 +161,7 @@ def aggregate(reports, dataset="regression"):
                     "recovered": sum(row["typed_outcome"]["correct"] and not row["correct"] for row in typed_positive),
                     "regressed": sum(row["correct"] and not row["typed_outcome"]["correct"] for row in typed_rows),
                     "development": typed_calibration,
+                    "shard_calibrations": typed_calibrations,
                     "would_meet_quality_floors": (not errors and typed_calibration.get("qualified") is True
                         and len(typed_positive) == positive_count and len(typed_negative) == negative_count
                         and typed_wrong == 0 and typed_correct >= minimum and typed_abstention == negative_count
