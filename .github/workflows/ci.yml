@@ -3,6 +3,10 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -10,11 +14,11 @@ concurrency:
 
 jobs:
   lint:
-    # Same-repo PRs are already covered by the push run; only fork PRs need their own.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -22,8 +26,6 @@ jobs:
       - run: ruff check src tests examples scripts
 
   test:
-    # Same-repo PRs are already covered by the push run; only fork PRs need their own.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -46,6 +48,8 @@ jobs:
       QDRANT_TEST_URL: http://localhost:6333
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
