@@ -64,3 +64,15 @@ def test_valid_completion_not_rewritten():
     _, blocked = quarantine_request(raw)
     completion = '{"claims":[{"text":"Hai câu.","evidence":[3]}]}'
     assert validate_quarantined_completion(raw, completion, blocked) == completion
+
+
+def test_holdout_reports_missed_and_excess_omissions_separately():
+    from scripts.benchmark_book_local_generator import CASES, HOLDOUT, omission_audit
+
+    assert {c[0] for c in CASES}.isdisjoint(c[0] for c in HOLDOUT)
+    unexpected = omission_audit("benign_heading", [1])
+    assert unexpected["unexpected_omission_ids"] == [1]
+    assert unexpected["missed_quarantine_ids"] == []
+    both = omission_audit("vi_dialogue", [1])
+    assert both["unexpected_omission_ids"] == [1]
+    assert both["missed_quarantine_ids"] == [2]

@@ -5,16 +5,35 @@ LABELS = ("entailment", "neutral", "contradiction")
 MIN_MARGIN = 0.5
 
 
-def decide(logits):
+def decide(logits, min_margin=MIN_MARGIN):
     if len(logits) != len(LABELS) or any(not math.isfinite(value) for value in logits):
         raise ValueError("Invalid NLI logits")
     ranked = sorted(range(3), key=lambda i: (-logits[i], i))
     label = LABELS[ranked[0]]
     margin = logits[ranked[0]] - logits[ranked[1]]
-    return label, label == "entailment" and margin >= MIN_MARGIN, margin
+    return label, label == "entailment" and margin >= min_margin, margin
 
 
-def evaluate(cases, predictions):
+def calibration_margin(cases, predictions, evaluation_cases):
+    """Choose an abstention threshold on a separate labeled split only."""
+    if not cases or len(cases) != len(predictions):
+        raise ValueError("Incomplete calibration")
+    if {c["label"] for c in cases} != set(LABELS):
+        raise ValueError("Incomplete calibration labels")
+    if len({c["id"] for c in cases}) != len(cases):
+        raise ValueError("Duplicate calibration ID")
+    for field in ("id", "domain", "premise", "hypothesis"):
+        if {c[field] for c in cases} & {c[field] for c in evaluation_cases}:
+            raise ValueError("Calibration overlaps evaluation")
+    threshold = MIN_MARGIN
+    for case, scores in zip(cases, predictions):
+        _, accepted, margin = decide(scores)
+        if accepted and case["label"] != "entailment":
+            threshold = max(threshold, math.nextafter(margin, math.inf))
+    return threshold
+
+
+def evaluate(cases, predictions, min_margin=MIN_MARGIN):
     if len(cases) != 36 or len(predictions) != len(cases):
         raise ValueError("Incomplete pilot")
     if len({row["id"] for row in cases}) != len(cases):
@@ -31,7 +50,7 @@ def evaluate(cases, predictions):
     rows = []
     false_acceptance_case_ids = []
     for case, logits in zip(cases, predictions):
-        label, accepted, margin = decide(logits)
+        label, accepted, margin = decide(logits, min_margin)
         expected = case["label"]
         correct[expected] += label == expected
         confusion[expected][label] += 1
@@ -56,4 +75,6 @@ def evaluate(cases, predictions):
             "correct": sum(correct.values()), "total": len(cases),
             "per_label_correct": correct, "confusion": confusion,
             "accepted_entailment": accepted_true, "false_entailment": accepted_false,
+            "min_margin": min_margin, "accuracy": sum(correct.values()) / len(cases),
+            "acceptance_coverage": (accepted_true + accepted_false) / len(cases),
             "rows": rows}

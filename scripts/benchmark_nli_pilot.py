@@ -9,11 +9,12 @@ import time
 
 from src.core.local_model_assets import verify_locked_snapshot
 from src.core.nli_model_manifest import nli_manifest
-from src.core.nli_evidence_pilot import LABELS, evaluate
+from src.core.nli_evidence_pilot import LABELS, calibration_margin, evaluate
 
 MODEL = "MoritzLaurer/mDeBERTa-v3-base-mnli-xnli"
 REVISION = "704310ca0bb8eb15bca150fc1e11083cd423dd02"
 FIXTURE = Path("evals/nli_vi_pilot_v1/pairs.jsonl")
+CALIBRATION = FIXTURE.with_name("calibration.jsonl")
 
 
 def run(report):
@@ -28,6 +29,9 @@ def run(report):
     data = FIXTURE.read_bytes()
     cases = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
     report["fixture_sha256"] = hashlib.sha256(data).hexdigest()
+    calibration_data = CALIBRATION.read_bytes()
+    calibration = [json.loads(line) for line in calibration_data.decode("utf-8").splitlines() if line.strip()]
+    report["calibration_sha256"] = hashlib.sha256(calibration_data).hexdigest()
     start = time.perf_counter()
     manifest = nli_manifest()
     path = snapshot_download(MODEL, revision="704310ca0bb8eb15bca150fc1e11083cd423dd02",
@@ -47,7 +51,7 @@ def run(report):
     report["init_seconds"] = time.perf_counter() - start
     predictions, latency = [], []
     with torch.inference_mode():
-        for case in cases:
+        for case in cases + calibration:
             start = time.perf_counter()
             inputs = tokenizer(case["premise"], case["hypothesis"], return_tensors="pt", truncation=False)
             if not 1 <= inputs["input_ids"].shape[-1] <= 512:
@@ -57,8 +61,12 @@ def run(report):
                 raise ValueError("Unexpected logit shape")
             predictions.append(logits[0].float().tolist())
             latency.append((time.perf_counter() - start) * 1000)
-    report.update(evaluate(cases, predictions))
-    report["latency_p95_ms"] = sorted(latency)[max(0, (95 * len(latency) + 99) // 100 - 1)]
+    gate_predictions = predictions[:len(cases)]
+    margin = calibration_margin(calibration, predictions[len(cases):], cases)
+    report.update(evaluate(cases, gate_predictions))
+    report["calibration_cases"] = len(calibration)
+    report["calibrated_abstention"] = evaluate(cases, gate_predictions, margin)
+    report["latency_p95_ms"] = sorted(latency[:len(cases)])[(95 * len(cases) + 99) // 100 - 1]
     report["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     report["complete"] = True
 
