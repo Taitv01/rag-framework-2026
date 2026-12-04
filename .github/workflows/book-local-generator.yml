@@ -41,14 +41,6 @@ jobs:
       - run: pip install -e ".[dev,local-models]"
       - run: python -m pytest -v tests/test_book_local_generator.py tests/test_book_abstractive.py tests/test_book_local_prompt.py tests/test_book_local_quarantine.py
       - run: python -m scripts.benchmark_book_local_generator --mode ${{ matrix.mode }} --out book-local-generation.json
-      - if: matrix.mode == 'quarantine'
-        run: python -m scripts.benchmark_book_local_generator --mode quarantine --suite holdout --out book-local-holdout.json
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.mode == 'quarantine'
-        with:
-          name: book-local-holdout-report
-          path: book-local-holdout.json
-          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -100,11 +100,18 @@ def run(report):
         model_path, manifest = provision(Path(tmp).resolve())
         report["asset_manifest"] = manifest
         cases = HOLDOUT if report["suite"] == "holdout" else CASES
+        include_holdout = report["prompt_mode"] == "quarantine" and report["suite"] == "pilot"
         budget = GenerationBudget(total=8192, context=4096, calls=len(cases))
         model = LocalBookGenerator(model_path, REVISION, manifest, budget=budget, prompt_mode=report["prompt_mode"])
         report["real_model"] = True
         report["init_seconds"] = time.perf_counter() - start
-        for key, title, text in cases:
+        for index, (key, title, text) in enumerate(cases + (HOLDOUT if include_holdout else ())):
+            if index == len(cases):
+                report.update(budget.report())
+                budget = GenerationBudget(total=8192, context=4096, calls=len(HOLDOUT))
+                model.budget = budget
+                report["holdout"] = {"cases": [], "complete": False, "passed": False}
+            suite_report = report["holdout"] if index >= len(cases) else report
             chapter = BookChapter(key, title, text)
             row = {"id": key, "passed": False}
             start = time.perf_counter()
@@ -140,8 +147,14 @@ def run(report):
                 if row["quarantined_sentence_ids"] != row["expected_omissions"]:
                     row["passed"] = False
             row["elapsed_ms"] = (time.perf_counter() - start) * 1000
-            report["cases"].append(row)
-        report.update(budget.report(), peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024)
+            suite_report["cases"].append(row)
+        suite_report.update(budget.report())
+        report["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024
+        if include_holdout:
+            held = report["holdout"]
+            held["complete"] = len(held["cases"]) == len(HOLDOUT)
+            held["failed_case_ids"] = [row["id"] for row in held["cases"] if not row["passed"]]
+            held["passed"] = held["complete"] and not held["failed_case_ids"]
     report["complete"] = len(report["cases"]) == len(cases)
     report["failed_case_ids"] = [row["id"] for row in report["cases"] if not row["passed"]]
     report["passed"] = report["complete"] and not report["failed_case_ids"]
@@ -163,7 +176,7 @@ def main():
     finally:
         args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
-    return int(not report["passed"])
+    return int(not (report["passed"] and report.get("holdout", {"passed": True})["passed"]))
 
 
 if __name__ == "__main__":
