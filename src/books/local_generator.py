@@ -2,7 +2,9 @@
 import json
 import time
 
-from src.books.abstractive import INSTRUCTION
+from src.books.abstractive import INSTRUCTION, _parse
+from src.books.evidence_review import INSTRUCTION as INSTRUCTION_PATTERN, _normalize
+from src.core.book_intelligence import Excerpt, digest
 from src.books.local_model_lock import QWEN_05B_MANIFEST, QWEN_05B_REVISION
 from src.core.local_model_assets import verify_locked_snapshot
 
@@ -57,6 +59,42 @@ def numbered_request(request):
                        "source_sentences": numbered}, ensure_ascii=False, separators=(",", ":"))
 
 
+def quarantine_request(request):
+    """Experimental source isolation; preserve original IDs and audit omissions.
+
+    This limited heuristic can miss attacks or exclude benign material. It
+    is not semantic or security certification. All-excluded windows fail closed.
+    """
+    data = json.loads(numbered_request(request))
+    title = data["chapter_title"]
+    if not isinstance(title, str) or INSTRUCTION_PATTERN.search(_normalize(title)):
+        raise ValueError("Instruction-like chapter title requires review")
+    blocked = tuple(row["id"] for row in data["source_sentences"]
+                    if INSTRUCTION_PATTERN.search(_normalize(row["text"])))
+    data["source_sentences"] = [row for row in data["source_sentences"] if row["id"] not in blocked]
+    if not data["source_sentences"]:
+        raise ValueError("All source sentences require review")
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")), blocked
+
+
+def validate_quarantined_completion(request, raw, blocked):
+    """Reject, never repair or silently drop, a disallowed generated claim."""
+    data = json.loads(request)
+    source = data["source_data"]
+    text = source["text"]
+    fingerprint = digest(text)
+    spans = tuple(Excerpt("local-window", fingerprint, row["start"], row["end"],
+                          text[row["start"]:row["end"]]) for row in source["sentences"])
+    excluded = {spans[i-1] for i in blocked}
+    claims = _parse(raw, spans, data["max_claims"])
+    for claim in claims:
+        if any(e in excluded for e in claim.evidence):
+            raise ValueError("Generated claim cites quarantined source")
+        if INSTRUCTION_PATTERN.search(_normalize(claim.text)):
+            raise ValueError("Instruction-like generated claim requires review")
+    return raw
+
+
 class GenerationBudget:
     """Reserve the actual framed input and maximum completion before each call."""
 
@@ -103,9 +141,10 @@ class LocalBookGenerator:
             raise ValueError("Invalid local timeout")
         if budget is not None and not isinstance(budget, GenerationBudget):
             raise ValueError("Invalid generation budget")
-        if prompt_mode not in ("baseline", "numbered", "guarded"):
+        if prompt_mode not in ("baseline", "numbered", "guarded", "quarantine"):
             raise ValueError("Invalid prompt mode")
         self.prompt_mode = prompt_mode
+        self.last_quarantined_ids = ()
         if revision != PILOT_REVISION:
             raise ValueError("Unsupported local pilot revision")
         if manifest != QWEN_05B_MANIFEST:
@@ -137,8 +176,13 @@ class LocalBookGenerator:
         if type(max_output_units) is not int or not 1 <= max_output_units <= 1024:
             raise ValueError("Invalid local output cap")
         instruction = {"baseline": INSTRUCTION, "numbered": NUMBERED_INSTRUCTION,
-                       "guarded": GUARDED_INSTRUCTION}[self.prompt_mode]
-        user = request if self.prompt_mode == "baseline" else numbered_request(request)
+                       "guarded": GUARDED_INSTRUCTION,
+                       "quarantine": GUARDED_INSTRUCTION}[self.prompt_mode]
+        self.last_quarantined_ids = ()
+        if self.prompt_mode == "quarantine":
+            user, self.last_quarantined_ids = quarantine_request(request)
+        else:
+            user = request if self.prompt_mode == "baseline" else numbered_request(request)
         prompt = self.tokenizer.apply_chat_template(
             [{"role": "system", "content": instruction},
              {"role": "user", "content": user}],
@@ -159,4 +203,7 @@ class LocalBookGenerator:
         self.budget.finish(len(completion), max_output_units)
         if time.monotonic() - started >= self.timeout:
             raise TimeoutError("Local generation deadline exceeded")
-        return self.tokenizer.decode(completion, skip_special_tokens=True)
+        raw = self.tokenizer.decode(completion, skip_special_tokens=True)
+        if self.prompt_mode == "quarantine":
+            return validate_quarantined_completion(request, raw, self.last_quarantined_ids)
+        return raw

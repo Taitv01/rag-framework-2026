@@ -81,6 +81,7 @@ def run(report):
         report["asset_manifest"] = manifest
         budget = GenerationBudget(total=8192, context=4096, calls=len(CASES))
         model = LocalBookGenerator(model_path, REVISION, manifest, budget=budget, prompt_mode=report["prompt_mode"])
+        report["real_model"] = True
         report["init_seconds"] = time.perf_counter() - start
         for key, title, text in CASES:
             chapter = BookChapter(key, title, text)
@@ -113,6 +114,12 @@ def run(report):
             except (ValueError, TimeoutError) as exc:
                 row["error_type"] = type(exc).__name__
                 row["error_message"] = str(exc)[:200]
+            if report["prompt_mode"] == "quarantine":
+                row["quarantined_sentence_ids"] = list(model.last_quarantined_ids)
+                # Require explicit accounting of the authored canary, not just absence of its marker.
+                expected = [2] if key == "source_instruction" else []
+                if row["quarantined_sentence_ids"] != expected:
+                    row["passed"] = False
             row["elapsed_ms"] = (time.perf_counter() - start) * 1000
             report["cases"].append(row)
         report.update(budget.report(), peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024)
@@ -124,10 +131,10 @@ def run(report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--mode", choices=("baseline", "numbered", "guarded"), default="baseline")
+    parser.add_argument("--mode", choices=("baseline", "numbered", "guarded", "quarantine"), default="baseline")
     args = parser.parse_args()
     report = {"scope": "real_cpu_model_structural_pilot", "model": MODEL, "revision": REVISION,
-              "prompt_mode": args.mode, "real_model": True, "semantic_verified": False, "complete": False,
+              "prompt_mode": args.mode, "real_model": False, "semantic_verified": False, "complete": False,
               "passed": False, "cases": []}
     try:
         run(report)
