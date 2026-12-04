@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import asdict, is_dataclass
 import json
 import os
@@ -83,3 +84,27 @@ def test_reject_unknown_claim_fields(tmp_path):
     source["report"]["windows"][0]["claims"][0]["verified"] = True
     with pytest.raises(ValueError):
         load_input(source)
+
+
+@pytest.mark.parametrize("damage,message", [
+    ("claim", "Duplicate candidate claim"),
+    ("claim_whitespace", "Duplicate candidate claim"),
+    ("evidence", "Duplicate candidate evidence"),
+])
+def test_reject_duplicate_serialized_candidates(tmp_path, damage, message):
+    path = fixture(tmp_path)
+    source = read_json(path)
+    claims = source["report"]["windows"][0]["claims"]
+    if damage == "evidence":
+        claims[0]["evidence"].append(deepcopy(claims[0]["evidence"][0]))
+    else:
+        duplicate = deepcopy(claims[0])
+        if damage == "claim_whitespace":
+            duplicate["text"] = " " + duplicate["text"] + " "
+        claims.append(duplicate)
+        source["report"]["claim_count"] += 1
+    path.write_text(json.dumps(source, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "bundle.json"
+    with pytest.raises(ValueError, match=message):
+        main(["prepare", "--input", str(path), "--out", str(out)])
+    assert not out.exists()

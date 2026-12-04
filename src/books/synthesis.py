@@ -45,16 +45,26 @@ def _validated_candidates(chapters, report):
             claims = row.get("claims")
             if not isinstance(claims, tuple) or not 1 <= len(claims) <= 8:
                 raise ValueError("Invalid window claims")
+            seen_claims = set()
             for claim in claims:
                 if (not isinstance(claim, CandidateClaim) or claim.status != "unverified_semantics"
                         or not isinstance(claim.text, str) or not claim.text.strip()
                         or len(claim.text) > 1600 or any(ord(c) < 32 for c in claim.text)
                         or not isinstance(claim.evidence, tuple) or not 1 <= len(claim.evidence) <= 8):
                     raise ValueError("Invalid candidate claim")
+                normalized = claim.text.strip()
+                if normalized in seen_claims:
+                    raise ValueError("Duplicate candidate claim within window")
+                seen_claims.add(normalized)
+                seen_offsets = set()
                 for e in claim.evidence:
                     if (not isinstance(e, Excerpt) or type(e.start) is not int or type(e.end) is not int
                             or not a <= e.start < e.end <= b or original.get((e.start, e.end)) != e):
                         raise ValueError("Candidate evidence mismatch")
+                    offsets = (e.start, e.end)
+                    if offsets in seen_offsets:
+                        raise ValueError("Duplicate candidate evidence within claim")
+                    seen_offsets.add(offsets)
                 count = len(words(claim.text))
                 if count == 0:
                     raise ValueError("Empty candidate word count")
