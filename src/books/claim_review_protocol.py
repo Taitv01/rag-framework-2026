@@ -110,3 +110,91 @@ def evaluate_claim_review(chapters, report, work, reviews):
             "unresolved_ids": tuple(unresolved), "risk_ids": tuple(risk),
             "reviewer_independence_verified": False, "production_approved": False,
             "semantic_verified": False}
+
+
+def assemble_reviewed_candidates(chapters, report, work, reviews, *, profile="standard"):
+    """Assemble a private draft from unanimous declared support, not verified truth.
+
+    Rebuild the original bundle and validate both review declarations. Exclude
+    all non-unanimously-supported claims and all deterministic risk flags.
+    Preserve original citations and identifiers; never rewrite claims or invoke
+    a model. A complete review is not proof of complete summary coverage.
+    """
+    from src.books.evidence_review import review_candidates
+    from src.books.synthesis import PROFILES
+    from src.core.book_intelligence import words
+
+    if not isinstance(profile, str) or profile not in PROFILES:
+        raise ValueError("Invalid summary profile")
+    metrics = evaluate_claim_review(chapters, report, work, reviews)
+    bundle = prepare_claim_review(chapters, report, work)
+    ids = {r["id"] for c in bundle["chapters"] for r in c["claims"]}
+    _, a = _labels(reviews[0], bundle, ids)
+    _, b = _labels(reviews[1], bundle, ids)
+    risk = review_candidates(chapters, report)
+    risk_rows = iter(risk["claims"])
+    eligible = []
+    excluded = []
+    for chapter in bundle["chapters"]:
+        group = []
+        for row in chapter["claims"]:
+            checked = next(risk_rows, None)
+            if (checked is None or checked["chapter_key"] != chapter["key"]
+                    or checked["claim"].text != row["text"]
+                    or [{"start": e.start, "end": e.end, "text": e.text}
+                        for e in checked["claim"].evidence] != row["evidence"]):
+                raise ValueError("Review risk accounting mismatch")
+            reasons = []
+            if a[row["id"]] != "supported" or b[row["id"]] != "supported":
+                reasons.append("not_unanimously_supported")
+            flags = list(checked["flags"])
+            if flags:
+                reasons.append("deterministic_risk_flag")
+            if reasons:
+                excluded.append({"id": row["id"], "reasons": reasons, "risk_flags": flags})
+            else:
+                group.append(row)
+        eligible.append(group)
+    if next(risk_rows, None) is not None:
+        raise ValueError("Review risk accounting mismatch")
+
+    selected = [[] for _ in eligible]
+    budget_omitted = []
+    used = 0
+    cap = PROFILES[profile]
+    active = [i for i, group in enumerate(eligible) if group]
+    rank = 0
+    while active:
+        following = []
+        for index in active:
+            row = eligible[index][rank]
+            count = len(words(row["text"]))
+            if used + count <= cap:
+                selected[index].append(row)
+                used += count
+            else:
+                budget_omitted.append(row["id"])
+            if rank + 1 < len(eligible[index]):
+                following.append(index)
+        active = following
+        rank += 1
+    total = sum(map(len, selected))
+    eligible_total = sum(map(len, eligible))
+    if total + len(budget_omitted) != eligible_total or eligible_total + len(excluded) != len(ids):
+        raise RuntimeError("Incomplete reviewed assembly accounting")
+    return {"schema": "book-reviewed-draft-v1", "profile": profile,
+            "word_cap": cap, "word_count": used,
+            "status": "draft" if total else "no_selected_claims",
+            "bundle_digest": bundle["digest"],
+            "review_digest": _digest({"bundle_digest": bundle["digest"], "reviews": reviews}),
+            "work_id": work["work_id"], "generator_id": bundle["generator_id"],
+            "candidate_source_accounted": True, "summary_complete": False,
+            "reviewer_independence_verified": False, "semantic_verified": False,
+            "production_approved": False, "claim_count": len(ids),
+            "eligible_claims": eligible_total, "selected_claims": total,
+            "excluded_claims": excluded, "budget_omitted_ids": budget_omitted,
+            "omitted_chapters": [c["key"] for c, rows in zip(bundle["chapters"], selected) if not rows],
+            "review_metrics": metrics,
+            "chapters": [{"key": c["key"], "title": c["title"],
+                          "source_sha256": c["source_sha256"], "claims": rows}
+                         for c, rows in zip(bundle["chapters"], selected)]}

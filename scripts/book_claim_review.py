@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 
 from src.books.abstractive import CandidateClaim
-from src.books.claim_review_protocol import evaluate_claim_review, prepare_claim_review
+from src.books.claim_review_protocol import assemble_reviewed_candidates, evaluate_claim_review, prepare_claim_review
+from src.books.synthesis import PROFILES
 from src.core.book_intelligence import BookChapter, Excerpt
 
 MAX_INPUT_BYTES = 32_000_000
@@ -84,16 +85,24 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     prepare = sub.add_parser("prepare")
     score = sub.add_parser("score")
-    for command in (prepare, score):
+    assemble = sub.add_parser("assemble")
+    for command in (prepare, score, assemble):
         command.add_argument("--input", type=Path, required=True)
         command.add_argument("--out", type=Path, required=True)
-    score.add_argument("--review-a", type=Path, required=True)
-    score.add_argument("--review-b", type=Path, required=True)
+    for command in (score, assemble):
+        command.add_argument("--review-a", type=Path, required=True)
+        command.add_argument("--review-b", type=Path, required=True)
+    assemble.add_argument("--profile", choices=tuple(PROFILES), default="standard")
     args = parser.parse_args(argv)
     chapters, report, work = load_input(read_json(args.input))
-    result = (prepare_claim_review(chapters, report, work) if args.command == "prepare"
-              else evaluate_claim_review(chapters, report, work,
-                                         [read_json(args.review_a), read_json(args.review_b)]))
+    if args.command == "prepare":
+        result = prepare_claim_review(chapters, report, work)
+    else:
+        reviews = [read_json(args.review_a), read_json(args.review_b)]
+        if args.command == "score":
+            result = evaluate_claim_review(chapters, report, work, reviews)
+        else:
+            result = assemble_reviewed_candidates(chapters, report, work, reviews, profile=args.profile)
     write_private(args.out, result)
     print("Claim review output written locally (no source text printed).")
 

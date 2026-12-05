@@ -108,3 +108,29 @@ def test_reject_duplicate_serialized_candidates(tmp_path, damage, message):
     with pytest.raises(ValueError, match=message):
         main(["prepare", "--input", str(path), "--out", str(out)])
     assert not out.exists()
+
+
+def test_assemble_private_reviewed_draft(tmp_path, capsys):
+    path = fixture(tmp_path)
+    bundle_path = tmp_path / "bundle.json"
+    main(["prepare", "--input", str(path), "--out", str(bundle_path)])
+    bundle = read_json(bundle_path)
+    reviews = []
+    for name in ("a", "b"):
+        review = tmp_path / f"{name}.json"
+        review.write_text(json.dumps({"reviewer_id": name, "bundle_digest": bundle["digest"],
+                                     "labels": {"C1.K1": "supported"}}), encoding="utf-8")
+        reviews.append(review)
+    out = tmp_path / "draft.json"
+    args = ["assemble", "--input", str(path), "--review-a", str(reviews[0]),
+            "--review-b", str(reviews[1]), "--profile", "quick", "--out", str(out)]
+    main(args)
+    draft = read_json(out)
+    assert draft["selected_claims"] == 1 and draft["word_cap"] == 100
+    assert draft["chapters"][0]["claims"][0]["text"] == "Lan sửa cầu."
+    assert not draft["semantic_verified"] and not draft["production_approved"]
+    assert "Lan sửa cầu" not in capsys.readouterr().out
+    if os.name == "posix":
+        assert out.stat().st_mode & 0o077 == 0
+    with pytest.raises(FileExistsError):
+        main(args)
