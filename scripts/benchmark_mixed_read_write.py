@@ -93,6 +93,42 @@ def instrument_writer(rag):
     return phases
 
 
+def settle_cycle(readers, writer, errors):
+    """Observe all already-submitted operations before propagating a failure.
+
+    No retries, cancellation, or success substitution. Preserve the first
+    exception in read submission order, then writer, and retain both roles
+    in the bounded diagnostic report even when a reader fails first.
+    """
+    reads = []
+    writes = []
+    primary = None
+    for role, index, future in (
+        [("reader", i, f) for i, f in enumerate(readers)] + [("writer", 0, writer)]
+    ):
+        try:
+            result = future.result()
+            if role == "reader":
+                reads.append(result)
+            else:
+                writes.extend(result)
+        except Exception as exc:
+            if len(errors) < 32:
+                errors.append({"role": role, "index": index,
+                               "exception": type(exc).__name__,
+                               "cause": type(exc.__cause__ or exc.__context__).__name__})
+            elif role == "writer":
+                # Reserve visibility of writer failures when many readers fail.
+                errors[-1] = {"role": role, "index": index,
+                              "exception": type(exc).__name__,
+                              "cause": type(exc.__cause__ or exc.__context__).__name__}
+            if primary is None:
+                primary = exc
+    if primary is not None:
+        raise primary
+    return reads, writes
+
+
 def run(size, mode, cycles=1, readers_per_cycle=80, workers=4, failure_report=None):
     require_ci()
     guarded = mode in ("guarded", "optimized")
@@ -115,6 +151,7 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4, failure_report=No
         phase = "ingest"
         lock = phases = None
         failures = []
+        cycle_errors = []
         failure_guard = threading.Lock()
         try:
             start = time.perf_counter()
@@ -176,8 +213,9 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4, failure_report=No
                     readers = [pool.submit(first_read)]
                     readers.extend(pool.submit(read, (cycle*readers_per_cycle+i)*7919)
                                    for i in range(1, readers_per_cycle))
-                    reads.extend(f.result() for f in readers)
-                    writes.extend(writer.result())
+                    cycle_reads, cycle_writes = settle_cycle(readers, writer, cycle_errors)
+                    reads.extend(cycle_reads)
+                    writes.extend(cycle_writes)
             elapsed = time.perf_counter()-start
             phase = "final_integrity"
             if rag.num_chunks != size or client.count(collection_name, exact=True).count != size or rag.index_recovery_required:
@@ -194,7 +232,7 @@ def run(size, mode, cycles=1, readers_per_cycle=80, workers=4, failure_report=No
                            "cycles": cycles, "readers_per_cycle": readers_per_cycle,
                            "phase": phase, "exception": type(exc).__name__,
                            "cause": type(exc.__cause__ or exc.__context__).__name__,
-                           "read_failures": failures, "passed": False}
+                           "read_failures": failures, "cycle_errors": cycle_errors, "passed": False}
                 if lock is not None:
                     details["lock_timings"] = lock.report()
                 if phases is not None:
