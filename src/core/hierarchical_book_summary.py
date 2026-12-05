@@ -6,7 +6,7 @@ No generated prose, implicit truncation, tools, files or access decisions.
 import math
 import time
 
-from src.core.book_intelligence import _check_chapters, _spans, digest
+from src.core.book_intelligence import STOP, _check_chapters, _outline, _spans, digest, words
 
 MAX_PAIRS = 512
 MAX_TOKENS = 65536
@@ -21,7 +21,9 @@ def summarize_hierarchy(chapters, book_title, scorer, *, sections_per_chapter=4,
 
     scorer(pairs, remaining_tokens, deadline_ns) returns (scores, charged_tokens).
     Trusted scorer must enforce token budget before inference, including all
-    pair tokens. Failure returns no partial report; no implicit fallback.
+    pair tokens. A section hit must not lose exact chapter-title coverage
+    relative to the equal-partition lexical baseline. This ranking guard does
+    not mask scoring failures; failure returns no partial report.
     """
     chars = _check_chapters(chapters)
     if not isinstance(book_title, str) or not book_title.strip() or len(book_title) > 256:
@@ -71,7 +73,19 @@ def summarize_hierarchy(chapters, book_title, scorer, *, sections_per_chapter=4,
     for chapter, spans, count in planned:
         n = len(spans)
         query = f"Luận điểm chính của chương: {chapter.title}"
-        sections = tuple(rank(query, spans[i*n//count:(i+1)*n//count]) for i in range(count))
+        semantic = tuple(rank(query, spans[i*n//count:(i+1)*n//count]) for i in range(count))
+        title_terms = set(words(chapter.title)) - STOP
+        if title_terms:
+            token_rows = [words(span.text) for span in spans]
+            lexical = _outline(spans, token_rows, chapter.title, count)
+
+            def coverage(span):
+                return len(title_terms.intersection(words(span.text)))
+
+            sections = tuple(base if coverage(base) > coverage(candidate) else candidate
+                             for base, candidate in zip(lexical, semantic, strict=True))
+        else:
+            sections = semantic
         winner = rank(f"Luận điểm chính của sách {book_title}, chương {chapter.title}", sections)
         records.append({"key": chapter.key, "title": chapter.title,
                         "sentences_scanned": n, "sections": sections})

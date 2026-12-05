@@ -65,3 +65,35 @@ def test_batch_bound_and_full_coverage():
     report = summarize_hierarchy(source, "Sách", counted, sections_per_chapter=1)
     assert sizes == [26, 26, 3, 1]
     assert report["scored_pairs"] == 56
+
+
+def test_title_coverage_guard_preserves_section_roles_and_provenance():
+    source = [BookChapter("a", "Quy trình kiểm kê", "Trưởng nhóm đến sớm. Kiểm kê cần ghi chênh lệch. "
+                          "Đối chiếu hồ sơ xong. So sánh bảng đếm với danh sách gốc.")]
+    seen = []
+
+    def prefers_distractors(pairs, remaining, deadline):
+        seen.extend(pairs)
+        return [float(text.startswith(("Trưởng", "So sánh"))) for _, text in pairs], len(pairs)
+
+    report = summarize_hierarchy(source, "Sách", prefers_distractors, sections_per_chapter=2)
+    first, second = report["chapters"][0]["sections"]
+    assert first.text == "Kiểm kê cần ghi chênh lệch."  # Title-bearing lexical baseline preserved.
+    assert second.text == "So sánh bảng đếm với danh sách gốc."  # No lexical anchor: keep semantic winner.
+    assert report["overview"] == (second,)
+    assert all(verify_excerpt(excerpt, source[0]) for excerpt in (first, second))
+    assert [text for _, text in seen[-2:]] == [first.text, second.text]
+    assert report["scored_pairs"] == report["input_tokens"] == 6
+
+
+def test_title_guard_respects_semantics_for_equal_or_better_title_match():
+    source = [BookChapter("a", "Vốn dự phòng", "Vốn thường biến động. Vốn cần được phân bổ. "
+                          "Quỹ giúp ổn định kế hoạch. Vốn dự phòng giúp chống đứt dòng tiền.")]
+
+    def favors_evidence(pairs, remaining, deadline):
+        return [float("cần" in text or "đứt" in text) for _, text in pairs], len(pairs)
+
+    report = summarize_hierarchy(source, "Sách", favors_evidence, sections_per_chapter=2)
+    assert [excerpt.text for excerpt in report["chapters"][0]["sections"]] == [
+        "Vốn cần được phân bổ.", "Vốn dự phòng giúp chống đứt dòng tiền."
+    ]
