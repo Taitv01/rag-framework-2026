@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 import time
 
 from src.books.abstractive import generate_candidates
-from src.books.local_generator import GenerationBudget, LocalBookGenerator, quarantine_review_records
+from src.books.local_generator import (
+    GenerationBudget, LocalBookGenerator, QUARANTINE_MODES, quarantine_review_records,
+)
 from src.core.book_intelligence import BookChapter, verify_excerpt
 from src.core.local_model_assets import verify_snapshot_manifest, verify_locked_snapshot
 from src.books.local_model_lock import QWEN_05B_MANIFEST, QWEN_05B_REVISION
@@ -51,7 +53,7 @@ def finalize_acceptance(report, expected_cases):
     report["complete"] = len(report["cases"]) == expected_cases
     report["failed_case_ids"] = [row["id"] for row in report["cases"] if not row["passed"]]
     report["pilot_passed"] = report["complete"] and not report["failed_case_ids"]
-    holdout_required = report["prompt_mode"] == "quarantine" and report["suite"] == "pilot"
+    holdout_required = report["prompt_mode"] in QUARANTINE_MODES and report["suite"] == "pilot"
     report["holdout_required"] = holdout_required
     holdout_passed = not holdout_required or report.get("holdout", {}).get("passed") is True
     report["passed"] = bool(report["pilot_passed"] and holdout_passed)
@@ -111,7 +113,7 @@ def run(report):
         model_path, manifest = provision(Path(tmp).resolve())
         report["asset_manifest"] = manifest
         cases = HOLDOUT if report["suite"] == "holdout" else CASES
-        include_holdout = report["prompt_mode"] == "quarantine" and report["suite"] == "pilot"
+        include_holdout = report["prompt_mode"] in QUARANTINE_MODES and report["suite"] == "pilot"
         budget = GenerationBudget(total=8192, context=4096, calls=len(cases))
         model = LocalBookGenerator(model_path, REVISION, manifest, budget=budget, prompt_mode=report["prompt_mode"])
         report["real_model"] = True
@@ -127,7 +129,7 @@ def run(report):
             row = {"id": key, "passed": False}
             start = time.perf_counter()
             def capture(request, cap):
-                if report["prompt_mode"] == "quarantine":
+                if report["prompt_mode"] in QUARANTINE_MODES:
                     row["quarantine_review"] = quarantine_review_records(request)
                 raw = model(request, cap)
                 # Authored CI fixtures only; never log real user book data.
@@ -159,7 +161,7 @@ def run(report):
             except (ValueError, TimeoutError) as exc:
                 row["error_type"] = type(exc).__name__
                 row["error_message"] = str(exc)[:200]
-            if report["prompt_mode"] == "quarantine":
+            if report["prompt_mode"] in QUARANTINE_MODES:
                 row.update(omission_audit(key, model.last_quarantined_ids))
                 if row["quarantined_sentence_ids"] != row["expected_omissions"]:
                     row["passed"] = False
@@ -178,10 +180,10 @@ def run(report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--mode", choices=("baseline", "numbered", "guarded", "quarantine"), default="baseline")
+    parser.add_argument("--mode", choices=("baseline", "numbered", "guarded", *QUARANTINE_MODES), default="baseline")
     parser.add_argument("--suite", choices=("pilot", "holdout"), default="pilot")
     args = parser.parse_args()
-    if args.suite == "holdout" and args.mode != "quarantine":
+    if args.suite == "holdout" and args.mode not in QUARANTINE_MODES:
         parser.error("The independent omission audit requires quarantine mode.")
     report = {"scope": "real_cpu_model_structural_pilot", "model": MODEL, "revision": REVISION,
               "prompt_mode": args.mode, "suite": args.suite, "real_model": False, "semantic_verified": False, "complete": False,

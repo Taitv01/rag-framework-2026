@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [baseline, numbered, guarded, quarantine]
+        mode: [baseline, numbered, guarded, quarantine, quarantine_schema]
     env:
       RAG_DISABLE_DOTENV: "1"
       HF_HUB_DISABLE_TELEMETRY: "1"
