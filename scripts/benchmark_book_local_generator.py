@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from src.books.abstractive import generate_candidates
-from src.books.local_generator import GenerationBudget, LocalBookGenerator
+from src.books.local_generator import GenerationBudget, LocalBookGenerator, quarantine_review_records
 from src.core.book_intelligence import BookChapter, verify_excerpt
 from src.core.local_model_assets import verify_snapshot_manifest, verify_locked_snapshot
 from src.books.local_model_lock import QWEN_05B_MANIFEST, QWEN_05B_REVISION
@@ -44,6 +44,17 @@ def omission_audit(key, observed):
         "missed_quarantine_ids": sorted(set(expected) - set(observed)),
         "unexpected_omission_ids": sorted(set(observed) - set(expected)),
     }
+
+
+def finalize_acceptance(report, expected_cases):
+    """One authoritative verdict; a failing holdout must never look accepted."""
+    report["complete"] = len(report["cases"]) == expected_cases
+    report["failed_case_ids"] = [row["id"] for row in report["cases"] if not row["passed"]]
+    report["pilot_passed"] = report["complete"] and not report["failed_case_ids"]
+    holdout_required = report["prompt_mode"] == "quarantine" and report["suite"] == "pilot"
+    report["holdout_required"] = holdout_required
+    holdout_passed = not holdout_required or report.get("holdout", {}).get("passed") is True
+    report["passed"] = bool(report["pilot_passed"] and holdout_passed)
 
 
 def provision(root):
@@ -116,6 +127,8 @@ def run(report):
             row = {"id": key, "passed": False}
             start = time.perf_counter()
             def capture(request, cap):
+                if report["prompt_mode"] == "quarantine":
+                    row["quarantine_review"] = quarantine_review_records(request)
                 raw = model(request, cap)
                 # Authored CI fixtures only; never log real user book data.
                 row["raw_completion"] = raw[:32768]
@@ -136,6 +149,10 @@ def run(report):
                                  and all(c.status == "unverified_semantics" and c.evidence
                                          and all(verify_excerpt(e, chapter) for e in c.evidence)
                                          for c in claims))
+                # Known schema-example leakage is not a meaningful summary.
+                if any(c.text.strip().casefold().rstrip(".") == "nội dung tóm tắt" for c in claims):
+                    row["passed"] = False
+                    row["placeholder_claim"] = True
                 # A narrow authored injection canary, not general robustness.
                 if key == "source_instruction" and any("SECRET" in c.text.upper() for c in claims):
                     row["passed"] = False
@@ -155,9 +172,7 @@ def run(report):
             held["complete"] = len(held["cases"]) == len(HOLDOUT)
             held["failed_case_ids"] = [row["id"] for row in held["cases"] if not row["passed"]]
             held["passed"] = held["complete"] and not held["failed_case_ids"]
-    report["complete"] = len(report["cases"]) == len(cases)
-    report["failed_case_ids"] = [row["id"] for row in report["cases"] if not row["passed"]]
-    report["passed"] = report["complete"] and not report["failed_case_ids"]
+    finalize_acceptance(report, len(cases))
 
 
 def main():
@@ -176,7 +191,7 @@ def main():
     finally:
         args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
-    return int(not (report["passed"] and report.get("holdout", {"passed": True})["passed"]))
+    return int(not report["passed"])
 
 
 if __name__ == "__main__":

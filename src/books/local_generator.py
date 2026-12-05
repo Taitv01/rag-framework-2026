@@ -77,6 +77,31 @@ def quarantine_request(request):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")), blocked
 
 
+def quarantine_review_records(request):
+    """Return bounded, source-bound review metadata; never authorize restoration.
+
+    Editorial quotations are ambiguous, not trusted. The original quarantine
+    rule remains authoritative. No source text is included in the metadata.
+    """
+    data = json.loads(numbered_request(request))
+    source = json.loads(request)["source_data"]
+    fingerprint = digest(source["text"])
+    records = []
+    for row, span in zip(data["source_sentences"], source["sentences"]):
+        normalized = _normalize(row["text"])
+        if not INSTRUCTION_PATTERN.search(normalized):
+            continue
+        # A quote can be legitimate editorial content or a disguised attack.
+        # This annotation is for review only, never an allowlist.
+        quoted = any(a in row["text"] and b in row["text"]
+                     for a, b in (("“", "”"), ('"', '"'), ("‘", "’"), ("«", "»")))
+        records.append({"sentence_id": row["id"], "start": span["start"], "end": span["end"],
+                        "source_sha256": fingerprint, "sentence_sha256": digest(row["text"]),
+                        "reason": "quoted_instruction_like" if quoted else "instruction_like",
+                        "requires_review": True, "automatically_restored": False})
+    return tuple(records)
+
+
 def validate_quarantined_completion(request, raw, blocked):
     """Reject, never repair or silently drop, a disallowed generated claim."""
     data = json.loads(request)
