@@ -5,3 +5,5 @@
 - A long-lived PR can match many path filters because GitHub evaluates the cumulative PR diff. Do not disable security or acceptance gates to hide failures. For targeted work, use a narrowly scoped follow-up PR or intentional manual diagnostics where supported, and require full current-commit evidence before release.
 - Do not rerun successful jobs unnecessarily; record commit SHA and matching inputs/config. Public standard hosted runners are preferred; never use a persistent personal runner for untrusted public PRs.
 - This policy commit uses `[skip ci]` to avoid a new fan-out. A subsequent intentional run is necessary to validate it. No acceptance status is implied.
+
+- v2 request controls supersede the earlier plain-text request guidance; see docs/benchmark-result-cache.md. No cache hit grants fresh acceptance. Optional selective Qdrant diagnostics run only from a separate trusted diagnostics/selective-* branch with an explicit request. The original full PR diagnostic remains unchanged.

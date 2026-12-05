@@ -13,7 +13,8 @@ import tempfile
 import time
 
 SCHEMA = 1
-NON_INPUTS = frozenset({"docs/actions-cost-control.md", "docs/benchmark-result-cache.md"})
+NON_INPUTS = frozenset({"docs/actions-cost-control.md", "docs/benchmark-result-cache.md",
+                        ".github/benchmark-requests/r03-v43.txt", ".github/benchmark-requests/selective.json"})
 SHA = re.compile(r"[0-9a-f]{40}")
 HEX = re.compile(r"[0-9a-f]{64}")
 
