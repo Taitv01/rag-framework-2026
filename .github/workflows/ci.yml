@@ -20,10 +20,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Intelligent change detection (advisory)
+        env:
+          BEFORE_SHA: ${{ github.event.before || github.event.pull_request.base.sha || '' }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python scripts/benchmark_result_cache.py plan --base "$BEFORE_SHA" --head "$TARGET_SHA"
       - run: pip install "ruff>=0.4.0"
       - run: ruff check src tests examples scripts
 

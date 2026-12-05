@@ -68,3 +68,22 @@ jobs:
           name: transport-${{ matrix.workload }}-${{ matrix.transport }}
           path: transport-result.json
           if-no-files-found: warn
+      - name: Seal benchmark evidence cache (advisory)
+        id: evidence_cache
+        if: success()
+        continue-on-error: true
+        env:
+          BENCHMARK_VARIANT: "${{ matrix.workload }}-${{ matrix.transport }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/benchmark_result_cache.py context --variant "$BENCHMARK_VARIANT" > "$RUNNER_TEMP/benchmark-context.json"
+          python scripts/benchmark_result_cache.py record --cache "$RUNNER_TEMP/benchmark-evidence-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --commit "$(git rev-parse HEAD)" --benchmark qdrant-transport-ab --context "$RUNNER_TEMP/benchmark-context.json" --run-id "$GITHUB_RUN_ID" --report transport-result.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && steps.evidence_cache.outcome == 'success' }}
+        continue-on-error: true
+        with:
+          name: qdrant-evidence-cache-${{ matrix.workload }}-${{ matrix.transport }}
+          path: ${{ runner.temp }}/benchmark-evidence-cache-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 14
