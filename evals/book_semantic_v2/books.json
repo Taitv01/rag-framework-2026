@@ -1,0 +1,128 @@
+[
+  {
+    "id": "book-1",
+    "title": "Học cách quản lý thời gian",
+    "chapters": [
+      {
+        "key": "b1c1",
+        "title": "Lựa chọn ưu tiên",
+        "text": "Trên bàn có một cuốn sổ bìa xanh. Việc quan trọng cần được xác định theo mục tiêu dài hạn, không chỉ theo mức độ khẩn cấp. Buổi họp diễn ra vào sáng thứ hai. Tôi dùng một chiếc bút để ghi việc. Hãy dành khung giờ ít bị gián đoạn nhất cho nhiệm vụ có tác động lớn. Chiếc đồng hồ ở phòng làm việc đã được thay pin.",
+        "gold": [
+          "Việc quan trọng cần được xác định theo mục tiêu dài hạn, không chỉ theo mức độ khẩn cấp.",
+          "Hãy dành khung giờ ít bị gián đoạn nhất cho nhiệm vụ có tác động lớn."
+        ]
+      },
+      {
+        "key": "b1c2",
+        "title": "Kiểm soát gián đoạn",
+        "text": "Điện thoại được đặt cạnh máy tính. Thông báo liên tục làm mất tập trung và khiến công việc phải khởi động lại nhiều lần. Màn hình có kích thước lớn hơn trước. Trong phòng có hai chiếc ghế. Gom việc kiểm tra tin nhắn vào các thời điểm cố định giúp bảo vệ thời gian làm việc sâu. Cuối ngày nhân viên đóng cửa sổ.",
+        "gold": [
+          "Thông báo liên tục làm mất tập trung và khiến công việc phải khởi động lại nhiều lần.",
+          "Gom việc kiểm tra tin nhắn vào các thời điểm cố định giúp bảo vệ thời gian làm việc sâu."
+        ]
+      },
+      {
+        "key": "b1c3",
+        "title": "Đánh giá tiến độ",
+        "text": "Báo cáo được in trên giấy trắng. Đo kết quả thực tế thay vì chỉ đếm số giờ đã làm giúp phát hiện cách sử dụng thời gian chưa hiệu quả. Buổi họp sử dụng phòng tầng hai. Bản báo cáo có ba trang. Việc xem lại tiến độ mỗi tuần cho phép điều chỉnh ưu tiên trước khi sai lệch tích tụ. Người ghi biên bản dùng máy tính xách tay.",
+        "gold": [
+          "Đo kết quả thực tế thay vì chỉ đếm số giờ đã làm giúp phát hiện cách sử dụng thời gian chưa hiệu quả.",
+          "Việc xem lại tiến độ mỗi tuần cho phép điều chỉnh ưu tiên trước khi sai lệch tích tụ."
+        ]
+      },
+      {
+        "key": "b1c4",
+        "title": "Nghỉ ngơi",
+        "text": "Một chiếc cốc đặt trên bàn. Nghỉ ngơi đúng lúc là điều kiện để duy trì khả năng tập trung lâu dài, không phải phần thưởng sau khi kiệt sức. Trời hôm đó nhiều mây. Hành lang có cửa kính. Lịch làm việc cần chừa khoảng phục hồi thay vì lấp đầy mọi phút trống. Quán nước gần văn phòng mở cửa sớm.",
+        "gold": [
+          "Nghỉ ngơi đúng lúc là điều kiện để duy trì khả năng tập trung lâu dài, không phải phần thưởng sau khi kiệt sức.",
+          "Lịch làm việc cần chừa khoảng phục hồi thay vì lấp đầy mọi phút trống."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "book-2",
+    "title": "Xây dựng tổ chức học hỏi",
+    "chapters": [
+      {
+        "key": "b2c1",
+        "title": "Chia sẻ sai sót",
+        "text": "Cuộc họp có bảng trắng. Sai sót được ghi nhận và phân tích công khai giúp cả nhóm học thay vì lặp lại lỗi của một cá nhân. Phòng họp có tám ghế. Người điều phối mang theo sổ. Cần phân biệt trách nhiệm cải tiến quy trình với việc quy kết người mắc lỗi. Cuối buổi các thành viên xếp ghế.",
+        "gold": [
+          "Sai sót được ghi nhận và phân tích công khai giúp cả nhóm học thay vì lặp lại lỗi của một cá nhân.",
+          "Cần phân biệt trách nhiệm cải tiến quy trình với việc quy kết người mắc lỗi."
+        ]
+      },
+      {
+        "key": "b2c2",
+        "title": "Thử nghiệm nhỏ",
+        "text": "Nhóm sử dụng một tấm bảng. Thay đổi nên bắt đầu từ thử nghiệm nhỏ với tiêu chí đo lường rõ ràng để giới hạn hậu quả khi thất bại. Bảng có nhiều màu mực. Họ gặp nhau lúc chín giờ. Kết quả không thuận lợi cũng là dữ liệu để quyết định dừng hay thiết kế lại thử nghiệm. Bản ghi được đặt trong ngăn kéo.",
+        "gold": [
+          "Thay đổi nên bắt đầu từ thử nghiệm nhỏ với tiêu chí đo lường rõ ràng để giới hạn hậu quả khi thất bại.",
+          "Kết quả không thuận lợi cũng là dữ liệu để quyết định dừng hay thiết kế lại thử nghiệm."
+        ]
+      },
+      {
+        "key": "b2c3",
+        "title": "Truyền đạt kiến thức",
+        "text": "Tệp tài liệu có tên ngắn. Kiến thức chỉ nằm trong trí nhớ của một chuyên gia tạo ra sự phụ thuộc nguy hiểm cho tổ chức. Máy in đặt ở hành lang. Một thành viên đến sớm. Hướng dẫn có ví dụ và được đồng nghiệp thực hành giúp biến kinh nghiệm cá nhân thành năng lực chung. Tài liệu được in vào chiều thứ sáu.",
+        "gold": [
+          "Kiến thức chỉ nằm trong trí nhớ của một chuyên gia tạo ra sự phụ thuộc nguy hiểm cho tổ chức.",
+          "Hướng dẫn có ví dụ và được đồng nghiệp thực hành giúp biến kinh nghiệm cá nhân thành năng lực chung."
+        ]
+      },
+      {
+        "key": "b2c4",
+        "title": "Phản hồi",
+        "text": "Nhóm ngồi quanh bàn tròn. Phản hồi hữu ích mô tả hành vi quan sát được và ảnh hưởng của nó thay vì phán xét tính cách. Có một bình nước trên bàn. Cuộc trao đổi diễn ra trong phòng nhỏ. Người nhận cần có cơ hội làm rõ và thống nhất hành động cải thiện có thể kiểm tra. Buổi họp kết thúc lúc trưa.",
+        "gold": [
+          "Phản hồi hữu ích mô tả hành vi quan sát được và ảnh hưởng của nó thay vì phán xét tính cách.",
+          "Người nhận cần có cơ hội làm rõ và thống nhất hành động cải thiện có thể kiểm tra."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "book-3",
+    "title": "Sống cùng môi trường đô thị",
+    "chapters": [
+      {
+        "key": "b3c1",
+        "title": "Không gian chung",
+        "text": "Công viên nằm cạnh đường lớn. Không gian công cộng dễ tiếp cận tạo cơ hội gặp gỡ giữa những nhóm dân cư khác nhau. Ở lối vào có biển màu xanh. Một băng ghế được sơn mới. Thiết kế cần tính đến người cao tuổi và người khuyết tật để mọi cư dân có thể sử dụng. Một cửa hàng mở bên kia đường.",
+        "gold": [
+          "Không gian công cộng dễ tiếp cận tạo cơ hội gặp gỡ giữa những nhóm dân cư khác nhau.",
+          "Thiết kế cần tính đến người cao tuổi và người khuyết tật để mọi cư dân có thể sử dụng."
+        ]
+      },
+      {
+        "key": "b3c2",
+        "title": "Nước mưa",
+        "text": "Trận mưa bắt đầu vào chiều tối. Bề mặt thấm nước giúp giảm dòng chảy dồn nhanh vào hệ thống thoát nước khi mưa lớn. Bản đồ khu phố được treo trên tường. Đội khảo sát mang áo khoác. Kết hợp cây xanh với nơi lưu nước tạm thời giúp đô thị thích nghi với những đợt mưa cực đoan. Một xe tải đỗ gần cổng.",
+        "gold": [
+          "Bề mặt thấm nước giúp giảm dòng chảy dồn nhanh vào hệ thống thoát nước khi mưa lớn.",
+          "Kết hợp cây xanh với nơi lưu nước tạm thời giúp đô thị thích nghi với những đợt mưa cực đoan."
+        ]
+      },
+      {
+        "key": "b3c3",
+        "title": "Di chuyển",
+        "text": "Bến xe có mái che. Mạng lưới đi bộ và giao thông công cộng liên tục giúp người dân giảm phụ thuộc vào xe cá nhân. Tuyến xe có biển số màu trắng. Một quầy bán vé đặt ở góc phố. Chất lượng kết nối ở đoạn đầu và cuối hành trình quyết định khả năng tiếp cận thực tế của phương tiện công cộng. Người khảo sát ghi chép vào sổ.",
+        "gold": [
+          "Mạng lưới đi bộ và giao thông công cộng liên tục giúp người dân giảm phụ thuộc vào xe cá nhân.",
+          "Chất lượng kết nối ở đoạn đầu và cuối hành trình quyết định khả năng tiếp cận thực tế của phương tiện công cộng."
+        ]
+      },
+      {
+        "key": "b3c4",
+        "title": "Tiếng ồn",
+        "text": "Đường phố có nhiều cửa hàng. Tiếng ồn kéo dài có thể làm giảm chất lượng giấc ngủ ngay cả khi cư dân đã quen với âm thanh. Một cửa hàng thay biển hiệu. Họ đặt máy đo ở vỉa hè. Quy hoạch cần giảm tiếng ồn tại nguồn và bảo vệ những khu vực cần yên tĩnh. Nhóm khảo sát rời đi vào buổi tối.",
+        "gold": [
+          "Tiếng ồn kéo dài có thể làm giảm chất lượng giấc ngủ ngay cả khi cư dân đã quen với âm thanh.",
+          "Quy hoạch cần giảm tiếng ồn tại nguồn và bảo vệ những khu vực cần yên tĩnh."
+        ]
+      }
+    ]
+  }
+]

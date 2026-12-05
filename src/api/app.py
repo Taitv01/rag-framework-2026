@@ -33,6 +33,8 @@ from urllib.parse import urlsplit
 import base64
 import json
 import logging
+import hashlib
+import hmac
 import os
 import sys
 import shutil
@@ -57,7 +59,9 @@ from pydantic import BaseModel, Field
 from src import __version__
 from src.core.llm import LLMManager
 from src.rag import NaiveRAG, AdvancedRAG
-from src.api.jobs import IngestJobs
+from src.api.jobs import IngestJobs, QueueFull
+from src.api.body_limit import BodyLimitMiddleware
+from src.rag.security import EVIDENCE_POLICY
 from src.auth import RateLimiter
 from src.core.document_loader import DocumentLoader
 from src.monitoring import LangfuseTracer
@@ -117,9 +121,9 @@ def _extract_api_key(request: Request) -> Optional[str]:
 
 def _safe_upload_name(filename: Optional[str]) -> str:
     """Return a safe local filename for an uploaded file."""
-    safe_name = Path(filename or "upload").name
+    safe_name = Path((filename or "upload").replace("\\", "/")).name
     safe_name = safe_name.replace("\x00", "").strip()
-    return safe_name or "upload"
+    return safe_name if safe_name not in {"", ".", ".."} else "upload"
 
 
 def _normalize_media_content_type(
@@ -218,7 +222,7 @@ class QueryRequest(BaseModel):
     Unset options follow the pipeline's configuration, which the fairy-tale
     benchmark tuned (stage 3): forcing them costs extra LLM calls.
     """
-    question: str = Field(..., min_length=1, description="Question to ask")
+    question: str = Field(..., min_length=1, max_length=16000, description="Question to ask")
     k: Optional[int] = Field(
         default=None, ge=1, le=50,
         description="Number of passages given to the LLM (default: RETRIEVAL_K)",
@@ -259,7 +263,7 @@ class MediaURLItem(BaseModel):
 
 class MultimodalURLRequest(BaseModel):
     """Multimodal query using provider-accessible media URLs."""
-    question: str = Field(..., min_length=1, description="Question about the media")
+    question: str = Field(..., min_length=1, max_length=16000, description="Question about the media")
     media: List[MediaURLItem] = Field(..., min_length=1, description="Image/video URLs")
     k: int = Field(default=5, ge=1, le=50, description="Retrieved document count")
     use_retrieval: bool = Field(default=True, description="Enrich with indexed documents")
@@ -267,7 +271,7 @@ class MultimodalURLRequest(BaseModel):
 
 class OxChatRequest(BaseModel):
     """Text query handled explicitly by Ox Alpha."""
-    question: str = Field(..., min_length=1, description="Question for Ox AI")
+    question: str = Field(..., min_length=1, max_length=16000, description="Question for Ox AI")
     k: int = Field(default=5, ge=1, le=50, description="Retrieved document count")
     use_retrieval: bool = Field(default=True, description="Enrich with indexed documents")
 
@@ -287,7 +291,7 @@ class MultimodalQueryResponse(OxQueryResponse):
 
 class DocumentRequest(BaseModel):
     """Request model for adding documents."""
-    texts: List[str] = Field(..., description="List of text documents")
+    texts: List[str] = Field(..., min_length=1, max_length=100, description="List of text documents")
     metadatas: Optional[List[Dict[str, Any]]] = Field(default=None, description="Metadata for each document")
 
 
@@ -365,6 +369,7 @@ def create_app(
         FastAPI application
     """
     config = Config()
+    production = kwargs.pop("production", config.get_bool("RAG_PRODUCTION", default=False))
     ox_api_key = kwargs.pop(
         "ox_api_key",
         config.get("OPENROUTER_API_KEY") or None,
@@ -399,7 +404,31 @@ def create_app(
     api_keys = kwargs.pop("api_keys", None)
     if api_keys is None:
         api_keys = _split_csv(config.get("API_KEYS", ""))
-    api_key_set = set(api_keys)
+    # Legacy API_KEYS remain full-access keys. Scoped keys have least privilege.
+    scoped_keys = {
+        "admin": api_keys,
+        "read": kwargs.pop("read_keys", _split_csv(config.get("API_READ_KEYS", ""))),
+        "write": kwargs.pop("write_keys", _split_csv(config.get("API_WRITE_KEYS", ""))),
+    }
+    all_keys = [key for keys in scoped_keys.values() for key in keys]
+    if len(all_keys) != len(set(all_keys)):
+        raise ValueError("API keys must be unique across roles")
+    if production:
+        if not enable_auth or not all_keys:
+            raise ValueError("Production requires enabled authentication and explicit API keys")
+        if any(len(key) < 32 or key.startswith("rag_change_me")
+               or key.startswith("rag_local_dev") for key in all_keys):
+            raise ValueError("Production API keys must be non-placeholder secrets of at least 32 characters")
+        if "*" in cors_origins:
+            raise ValueError("Production requires explicit CORS origins")
+    key_roles = {
+        hashlib.sha256(key.encode()).digest(): role
+        for role, keys in scoped_keys.items() for key in keys
+    }
+
+    def error_detail(exc):
+        return "Internal server error" if production else str(exc)
+
 
     rate_limit = int(kwargs.pop(
         "rate_limit",
@@ -414,6 +443,20 @@ def create_app(
         config.get_int("MAX_UPLOAD_SIZE_MB", default=25),
     )))
     max_upload_size_bytes = max_upload_size_mb * 1024 * 1024
+    max_ingest_files = max(1, int(kwargs.pop(
+        "max_ingest_files", config.get_int("MAX_INGEST_FILES", default=10))))
+    max_ingest_bytes = max(1, config.get_int("MAX_INGEST_TOTAL_SIZE_MB", default=50)) * 1024 * 1024
+    max_body_bytes = max(1, config.get_int("MAX_REQUEST_BODY_MB", default=64)) * 1024 * 1024
+    job_limit = max(1, int(kwargs.pop("max_pending_jobs", config.get_int("MAX_PENDING_JOBS", default=16))))
+    job_state_path = kwargs.pop("job_state_path", config.get("INGEST_JOB_STATE_PATH") or None)
+    if production and not job_state_path:
+        raise ValueError("Production requires INGEST_JOB_STATE_PATH")
+    if production and not scoped_keys["admin"]:
+        raise ValueError("Production requires an admin key")
+    journal_path = kwargs.pop("transaction_journal_path", config.get("INDEX_JOURNAL_PATH") or None)
+    if production and not journal_path:
+        journal_path = str(Path(job_state_path).resolve().parent / "index-journal.sqlite3")
+
     max_multimodal_files = max(1, int(kwargs.pop(
         "max_multimodal_files",
         config.get_int("MAX_MULTIMODAL_FILES", default=4),
@@ -459,6 +502,7 @@ def create_app(
         redoc_url="/redoc",
     )
 
+    app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -468,26 +512,51 @@ def create_app(
     )
 
     # Initialize Langfuse Tracer
-    tracer = LangfuseTracer()
+    # External tracing includes prompts, retrieved content and model outputs.
+    # Explicit opt-in is required in production; local behavior is unchanged.
+    tracer = LangfuseTracer(enabled=False if production and not config.get_bool(
+        "ALLOW_EXTERNAL_TRACING", default=False) else None)
 
     @app.middleware("http")
     async def api_guard(request: Request, call_next):
         """Optional API-key auth plus sliding-window rate limiting."""
         path = request.url.path
-        if path in public_paths:
+        if path in public_paths and (not production or path in {"/health", "/ready"}):
             return await call_next(request)
+        length = request.headers.get("content-length")
+        if length is not None:
+            try:
+                size = int(length)
+            except ValueError:
+                return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length"})
+            if size < 0 or size > max_body_bytes:
+                return JSONResponse(status_code=413, content={"detail": "Request body exceeds limit"})
 
         identity = request.client.host if request.client else "anonymous"
 
         if enable_auth:
             api_key = _extract_api_key(request)
-            if not api_key or api_key not in api_key_set:
+            digest = hashlib.sha256((api_key or "").encode()).digest()
+            role = next((role for key, role in key_roles.items()
+                         if hmac.compare_digest(key, digest)), None)
+            if role is None:
                 return JSONResponse(
                     status_code=401,
                     content={"detail": "Missing or invalid API key"},
                 )
-            identity = api_key
+            # A read key can query and inspect, not mutate. Deletion is admin-only.
+            write = request.method == "POST" and path in {"/documents", "/ingest"}
+            destructive = request.method == "DELETE"
+            if (destructive and role != "admin") or (write and role == "read"):
+                return JSONResponse(status_code=403, content={"detail": "Insufficient permissions"})
+            identity = digest.hex()
 
+        if getattr(app.state.rag, "index_recovery_required", False) is True:
+            return JSONResponse(status_code=503, content={"detail": "Index recovery required"})
+        if app.state.ingest_jobs.recovery_blocked and not (
+            request.method == "GET" and (path == "/ingest" or path.startswith("/ingest/"))
+        ):
+            return JSONResponse(status_code=503, content={"detail": "Ingestion recovery required"})
         if not rate_limiter.is_allowed(identity):
             reset_in = rate_limiter.get_reset_time(identity)
             headers = {}
@@ -506,6 +575,17 @@ def create_app(
         )
         return response
 
+    # Reject unsupported values instead of silently running the wrong pipeline.
+    if rag_type not in {"advanced", "naive"}:
+        raise ValueError("Unsupported API RAG pipeline")
+    if production and (vector_store_provider != "qdrant" or rag_type != "advanced"):
+        raise ValueError("Production API requires Advanced RAG and Qdrant")
+    if production and vector_store_url and (not vector_store_api_key or len(vector_store_api_key) < 32):
+        raise ValueError("Production remote Qdrant requires a strong API key")
+    if production and vector_store_url == ":memory:":
+        raise ValueError("Production cannot use an in-memory Qdrant index")
+    if production and kwargs.get("use_web_search"):
+        raise ValueError("Production web fallback requires a separate security review")
     # Initialize RAG
     if rag_type == "advanced":
         rag = AdvancedRAG(
@@ -518,6 +598,9 @@ def create_app(
             persist_directory=persist_directory,
             vector_store_url=vector_store_url,
             vector_store_api_key=vector_store_api_key,
+            strict_restore=production,
+            transaction_journal_path=journal_path,
+            secure_generation=production,
             **kwargs
         )
     else:
@@ -546,7 +629,34 @@ def create_app(
         temperature=ox_temperature,
     )
     app.state.ox_configured = bool(ox_api_key)
-    app.state.ingest_jobs = IngestJobs(max_jobs=config.get_int("INGEST_JOBS_KEPT", default=100))
+    spool_root = None
+    if job_state_path and rag_type == "advanced":
+        spool_root = Path(job_state_path).resolve().parent / "ingest-spool"
+        spool_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def recover_upload(job):
+        name = job["payload_dir"]
+        if not spool_root or not name.startswith("rag-ingest-") or Path(name).name != name:
+            raise ValueError("Invalid recovery directory")
+        directory = spool_root / name
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("Recovery directory unavailable")
+        paths = {}
+        for filename in job["files"]:
+            if _safe_upload_name(filename) != filename:
+                raise ValueError("Invalid recovery filename")
+            path = directory / filename
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Recovery file unavailable")
+            paths[filename] = path
+        return (lambda: app.state.rag.add_files(paths),
+                lambda: shutil.rmtree(directory, ignore_errors=True))
+
+    app.state.ingest_jobs = IngestJobs(
+        max_jobs=config.get_int("INGEST_JOBS_KEPT", default=100),
+        max_pending=job_limit, state_path=job_state_path, expose_errors=not production,
+        recover=recover_upload if spool_root else None,
+    )
 
     # ========================================================================
     # Endpoints
@@ -573,6 +683,14 @@ def create_app(
             "vector_store_provider": vector_provider,
         }
 
+        if getattr(app.state.rag, "index_recovery_required", False) is True:
+            return JSONResponse(status_code=503, content={
+                "status": "not_ready", "checks": {"index_recovery": "required"},
+            })
+        if app.state.ingest_jobs.recovery_blocked:
+            return JSONResponse(status_code=503, content={
+                "status": "not_ready", "checks": {"ingestion_recovery": "required"},
+            })
         if vector_provider == "qdrant":
             try:
                 # Same client the RAG uses: server, embedded on-disk or in-memory.
@@ -586,7 +704,7 @@ def create_app(
                     content={
                         "status": "not_ready",
                         "checks": checks,
-                        "detail": str(e),
+                        "detail": error_detail(e),
                     },
                 )
 
@@ -649,9 +767,9 @@ def create_app(
                 trace.update(output=res.answer)
                 return res
             except Exception as e:
-                logger.error(f"Query failed: {e}")
+                logger.error("Query failed (%s)", type(e).__name__)
                 trace.update(output=f"error: {type(e).__name__}")
-                raise HTTPException(status_code=500, detail=str(e))
+                raise HTTPException(status_code=500, detail=error_detail(e))
 
     @app.post("/query/stream", tags=["RAG"])
     async def query_rag_stream(request: QueryRequest):
@@ -719,8 +837,8 @@ def create_app(
                 yield _sse({"status": "done", "citations": citations, "invalid_citations": invalid})
                 trace.update(output=answer)
             except Exception as e:
-                logger.error(f"Streaming error: {e}")
-                yield _sse({"status": "error", "detail": str(e)})
+                logger.error("Streaming error (%s)", type(e).__name__)
+                yield _sse({"status": "error", "detail": error_detail(e)})
                 trace.update(output=f"error: {type(e).__name__}")
 
         return StreamingResponse(sse_event_generator(), media_type="text/event-stream")
@@ -813,6 +931,9 @@ def create_app(
         request: MultimodalURLRequest,
     ) -> tuple[List[Dict[str, str]], List[Dict[str, Any]]]:
         """Validate remote references without fetching them on this server."""
+        if production:
+            # Provider-side fetching and redirects are outside our egress controls.
+            raise HTTPException(status_code=403, detail="Remote media URLs disabled in production; upload media instead")
         if len(request.media) > max_multimodal_files:
             raise HTTPException(
                 status_code=413,
@@ -960,7 +1081,8 @@ def create_app(
                 f"RAG context:\n{context or '(no retrieved context)'}\n\n"
                 f"User question:\n{question}"
             )
-            answer = await asyncio.to_thread(app.state.ox_llm.generate, prompt)
+            options = {"system_prompt": EVIDENCE_POLICY} if production else {}
+            answer = await asyncio.to_thread(app.state.ox_llm.generate, prompt, **options)
             response = OxQueryResponse(
                 answer=answer,
                 sources=sources,
@@ -1033,6 +1155,10 @@ def create_app(
     @app.post("/documents", response_model=DocumentResponse, tags=["Documents"])
     def add_documents(request: DocumentRequest):
         """Add text documents to the knowledge base."""
+        if sum(len(text.encode("utf-8")) for text in request.texts) > max_ingest_bytes:
+            raise HTTPException(status_code=413, detail="Text documents exceed total size limit")
+        if request.metadatas is not None and len(request.metadatas) != len(request.texts):
+            raise HTTPException(status_code=422, detail="Metadata count must equal text count")
         try:
             num_chunks = app.state.rag.add_texts(
                 texts=request.texts,
@@ -1044,8 +1170,8 @@ def create_app(
                 count=num_chunks,
             )
         except Exception as e:
-            logger.error(f"Add documents failed: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            logger.error("Add documents failed (%s)", type(e).__name__)
+            raise HTTPException(status_code=500, detail=error_detail(e))
 
     @app.get("/documents", tags=["Documents"])
     def list_documents():
@@ -1071,8 +1197,8 @@ def create_app(
         try:
             removed = rag.delete_documents(request.filter)
         except Exception as e:
-            logger.error(f"Delete documents failed: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            logger.error("Delete documents failed (%s)", type(e).__name__)
+            raise HTTPException(status_code=500, detail=error_detail(e))
         if not removed:
             raise HTTPException(status_code=404, detail="No indexed document matches the filter")
         return DocumentResponse(
@@ -1098,6 +1224,8 @@ def create_app(
         replaces the earlier version. Poll ``GET /ingest/{job_id}`` for the
         outcome; queries keep working while a job runs.
         """
+        if len(files) > max_ingest_files:
+            raise HTTPException(status_code=413, detail="Too many ingestion files")
         names = [_safe_upload_name(file.filename) for file in files]
         if len(set(names)) != len(names):
             raise HTTPException(status_code=400, detail="Duplicate file names in one upload")
@@ -1111,13 +1239,21 @@ def create_app(
                 detail=f"Unsupported file type: {', '.join(unsupported)}",
             )
 
-        upload_dir = Path(tempfile.mkdtemp(prefix="rag-ingest-"))
+        upload_dir = Path(tempfile.mkdtemp(prefix="rag-ingest-", dir=spool_root))
         try:
             paths = {}
+            total = 0
             for file, name in zip(files, names):
-                content = await _read_upload_limited(file, max_upload_size_bytes)
+                content = await _read_upload_limited(file, min(max_upload_size_bytes, max_ingest_bytes - total))
+                total += len(content)
+                if not content:
+                    raise HTTPException(status_code=400, detail="Empty ingestion file")
                 path = upload_dir / name
-                path.write_bytes(content)
+                with path.open("wb") as handle:
+                    handle.write(content)
+                    if spool_root:
+                        handle.flush()
+                        os.fsync(handle.fileno())
                 paths[name] = path
         except BaseException:
             shutil.rmtree(upload_dir, ignore_errors=True)
@@ -1138,15 +1274,23 @@ def create_app(
                 return rag.add_documents([str(path) for path in paths.values()])
 
         jobs = app.state.ingest_jobs
-        job, future = jobs.submit(
-            work, names, cleanup=lambda: shutil.rmtree(upload_dir, ignore_errors=True),
-        )
+        try:
+            job, future = jobs.submit(
+                work, names, cleanup=lambda: shutil.rmtree(upload_dir, ignore_errors=True),
+                payload_dir=upload_dir.name if spool_root else None,
+            )
+        except QueueFull:
+            shutil.rmtree(upload_dir, ignore_errors=True)
+            raise HTTPException(status_code=429, detail="Ingestion queue full")
+        except Exception:
+            shutil.rmtree(upload_dir, ignore_errors=True)
+            raise
         if not wait:
             response.headers["Location"] = f"/ingest/{job['job_id']}"
             return job
 
-        await asyncio.wrap_future(future)
-        job = jobs.get(job["job_id"])
+        # A disconnected wait=true client must not cancel accepted queued work.
+        job = await asyncio.shield(asyncio.wrap_future(future))
         if job["status"] == "failed":
             raise HTTPException(status_code=500, detail=job["error"])
         response.status_code = 200
@@ -1183,8 +1327,8 @@ def create_app(
             ]
             return {"results": results, "count": len(results)}
         except Exception as e:
-            logger.error(f"Search failed: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            logger.error("Search failed (%s)", type(e).__name__)
+            raise HTTPException(status_code=500, detail=error_detail(e))
 
     return app
 

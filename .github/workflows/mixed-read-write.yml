@@ -1,0 +1,63 @@
+name: Mixed read write benchmark
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "scripts/benchmark_mixed_read_write.py"
+      - "tests/test_combined_retrieval_transaction.py"
+      - ".github/workflows/mixed-read-write.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mixed-read-write-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        documents: [10000, 50000, 100000]
+    services:
+      qdrant:
+        image: qdrant/qdrant@sha256:688a2aad51c5d5321b475f797ba54d706c712988b80a20d4a56bc70b321f3649
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c ':> /dev/tcp/127.0.0.1/6333'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      RAG_DISABLE_DOTENV: "1"
+      RAG_LOAD_TEST_ISOLATED: "1"
+      QDRANT_TEST_URL: http://127.0.0.1:6333
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - name: Combined transactional reader and writer regression
+        run: python -m pytest -v tests/test_combined_retrieval_transaction.py
+      - name: Isolated mixed transaction benchmark
+        run: python -m scripts.benchmark_mixed_read_write --documents ${{ matrix.documents }} --out load-${{ matrix.documents }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-read-write-${{ matrix.documents }}
+          path: load-${{ matrix.documents }}.json
+          if-no-files-found: warn

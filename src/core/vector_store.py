@@ -131,6 +131,7 @@ class VectorStoreManager:
         self.embeddings = embeddings
         self._store = None
         self._client_owner: Optional["VectorStoreManager"] = None
+        self._journal = None
 
     def sibling(self, collection_name: str) -> "VectorStoreManager":
         """
@@ -189,8 +190,11 @@ class VectorStoreManager:
         if index_file is None or not index_file.is_file():
             return None
 
-        # The pickle beside the index is the docstore this class saved; only
-        # configured persist directories are loaded.
+        # FAISS loads pickle data. Production API uses Qdrant; local callers
+        # must explicitly trust their persistent index before loading it.
+        import os
+        if os.getenv("RAG_TRUST_FAISS_INDEX", "").lower() not in {"1", "true", "yes"}:
+            raise ValueError("FAISS index loading requires RAG_TRUST_FAISS_INDEX=true")
         return FAISS.load_local(
             self.config.persist_directory,
             self.embeddings.embeddings,
@@ -293,8 +297,10 @@ class VectorStoreManager:
         if self.config.provider == "faiss":
             return self._add_to_faiss(documents, ids)
         if self.config.provider == "qdrant":
-            point_ids = [qdrant_point_id(i) for i in ids] if ids else None
-            self.store.add_documents(documents, ids=point_ids)
+            point_ids = [qdrant_point_id(i) for i in ids] if ids else [str(uuid.uuid4()) for _ in documents]
+            if self._journal is not None:
+                self._journal.before_points(self, ids=point_ids)
+            self.store.add_documents(documents, ids=point_ids, wait=True)
             return ids or point_ids
         return self.store.add_documents(documents, ids=ids)
 
@@ -311,10 +317,19 @@ class VectorStoreManager:
             self._store = FAISS.from_documents(documents, self.embeddings.embeddings, ids=ids)
         else:
             existing = set(self._store.index_to_docstore_id.values())
+            # Compute embeddings before deleting existing IDs; provider failure
+            # must not destroy a valid earlier version.
             replaced = [doc_id for doc_id in ids if doc_id in existing]
+            texts = [doc.page_content for doc in documents]
+            vectors = self.embeddings.embeddings.embed_documents(texts)
+            if len(vectors) != len(documents):
+                raise RuntimeError("Embedding count mismatch")
             if replaced:
                 self._store.delete(replaced)
-            self._store.add_documents(documents, ids=ids)
+            self._store.add_embeddings(
+                list(zip(texts, vectors)),
+                metadatas=[doc.metadata for doc in documents], ids=ids,
+            )
         return ids
 
     def similarity_search(
@@ -407,9 +422,15 @@ class VectorStoreManager:
                 selector = models.FilterSelector(filter=self._native_filter(filter))
             else:
                 return
+            if self._journal is not None:
+                if ids:
+                    self._journal.before_points(self, ids=selector.points)
+                else:
+                    self._journal.before_points(self, selector=selector.filter)
             self.store.client.delete(
                 collection_name=self.config.collection_name,
                 points_selector=selector,
+                wait=True,
             )
             return
 

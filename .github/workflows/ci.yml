@@ -2,7 +2,12 @@ name: CI
 
 on:
   push:
+    branches: [master]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -10,21 +15,27 @@ concurrency:
 
 jobs:
   lint:
-    # Same-repo PRs are already covered by the push run; only fork PRs need their own.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Intelligent change detection (advisory)
+        env:
+          BEFORE_SHA: ${{ github.event.before || github.event.pull_request.base.sha || '' }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python scripts/benchmark_result_cache.py plan --base "$BEFORE_SHA" --head "$TARGET_SHA"
       - run: pip install "ruff>=0.4.0"
       - run: ruff check src tests examples scripts
 
   test:
-    # Same-repo PRs are already covered by the push run; only fork PRs need their own.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +43,7 @@ jobs:
     services:
       # Server-mode Qdrant, as in docker-compose; the image has no curl, so probe the port.
       qdrant:
-        image: qdrant/qdrant:latest
+        image: qdrant/qdrant@sha256:688a2aad51c5d5321b475f797ba54d706c712988b80a20d4a56bc70b321f3649
         ports:
           - 6333:6333
         options: >-
@@ -46,6 +57,8 @@ jobs:
       QDRANT_TEST_URL: http://localhost:6333
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}

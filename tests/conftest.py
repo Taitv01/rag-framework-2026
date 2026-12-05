@@ -15,7 +15,8 @@ import tempfile
 
 _SECRET_SUFFIXES = ("_API_KEY", "_SECRET_KEY", "_PUBLIC_KEY", "_PASSWORD", "_TOKEN")
 _PROVIDER_SETTINGS = (
-    "API_KEYS",
+    "API_KEYS", "API_READ_KEYS", "API_WRITE_KEYS", "RAG_PRODUCTION",
+    "ENABLE_API_AUTH", "INGEST_JOB_STATE_PATH", "INDEX_JOURNAL_PATH", "ALLOW_EXTERNAL_TRACING",
     "OPENAI_BASE_URL",
     "ANTHROPIC_BASE_URL",
     "OPENROUTER_BASE_URL",
@@ -62,3 +63,9 @@ def make_rag(monkeypatch, tmp_path):
         return rag, chat
 
     return build
+
+
+@pytest.fixture(autouse=True)
+def trust_test_generated_faiss_indexes(monkeypatch):
+    """All FAISS files in tests are produced locally in temporary directories."""
+    monkeypatch.setenv("RAG_TRUST_FAISS_INDEX", "true")

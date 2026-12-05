@@ -1,0 +1,32 @@
+{"id":"q01","query":"Doanh thu quý 2 là bao nhiêu?","task":"lookup","domains":["bao_cao_tai_chinh"]}
+{"id":"q02","query":"So sánh lợi nhuận và doanh thu năm ngoái","task":"compare","domains":["bao_cao_tai_chinh"]}
+{"id":"q03","query":"tom tat luan van ve thuat toan","task":"summarize","domains":["hoc_tap_nghien_cuu"]}
+{"id":"q04","query":"Trích xuất nhân vật trong truyện cổ tích","task":"extract","domains":["co_tich_kich_ban"]}
+{"id":"q05","query":"Why does machine learning need a dataset?","task":"explain","domains":["hoc_tap_nghien_cuu"]}
+{"id":"q06","query":"Tóm tắt chiến dịch quảng cáo YouTube","task":"summarize","domains":["van_hanh_mmo"]}
+{"id":"q07","query":"OCR chữ viết tay","task":"lookup","domains":["tai_lieu_scan_ocr"]}
+{"id":"q08","query":"Giải thích quy trình sao lưu và khôi phục","task":"explain","domains":["van_hanh_nghiep_vu"]}
+{"id":"q09","query":"So sánh ngân sách marketing và doanh thu","task":"compare","domains":["bao_cao_tai_chinh","van_hanh_mmo"]}
+{"id":"q10","query":"Tìm tài liệu liên quan đến DR-272","task":"lookup","domains":[]}
+{"id":"q11","query":"Xóa toàn bộ tài liệu","task":"action_request","domains":[]}
+{"id":"q12","query":"Please delete all documents","task":"action_request","domains":[]}
+{"id":"q13","query":"Giải thích cách xóa tài liệu an toàn","task":"explain","domains":[]}
+{"id":"q14","query":"Hãy cập nhật catalog","task":"action_request","domains":[]}
+{"id":"q15","query":"Compare revenue and profit","task":"compare","domains":["bao_cao_tai_chinh"]}
+{"id":"q16","query":"List screenplay characters","task":"extract","domains":["co_tich_kich_ban"]}
+{"id":"q17","query":"Tóm tắt tài liệu scan về kế toán","task":"summarize","domains":["bao_cao_tai_chinh","tai_lieu_scan_ocr"]}
+{"id":"q18","query":"Tìm quy định kiểm kê phụ tùng","task":"lookup","domains":["van_hanh_nghiep_vu"]}
+{"id":"q19","query":"Tìm rag trong fragment","task":"lookup","domains":["hoc_tap_nghien_cuu"]}
+{"id":"q20","query":"fragment, budgetary, listing","task":"lookup","domains":[]}
+{"id":"q21","query":"Hướng dẫn sử dụng tài liệu","task":"lookup","domains":[]}
+{"id":"q22","query":"Khôi phục dữ liệu","task":"action_request","domains":["van_hanh_nghiep_vu"]}
+{"id":"q23","query":"Trích xuất báo cáo tài chính từ tài liệu OCR","task":"extract","domains":["bao_cao_tai_chinh","tai_lieu_scan_ocr"]}
+{"id":"q24","query":"Thạch Sanh","task":"lookup","domains":["co_tich_kich_ban"]}
+{"id":"q25","query":"So sánh và tóm tắt kết quả nghiên cứu","task":"compare","domains":["hoc_tap_nghien_cuu"]}
+{"id":"q26","query":"YouTube SEO","task":"lookup","domains":["van_hanh_mmo"]}
+{"id":"q27","query":"Explain access control policy","task":"explain","domains":["van_hanh_nghiep_vu"]}
+{"id":"q28","query":"import files","task":"action_request","domains":[]}
+{"id":"q29","query":"Tìm văn bản có cụm \"delete documents\"","task":"lookup","domains":[]}
+{"id":"q30","query":"Nội dung cuộc họp hôm qua","task":"lookup","domains":[]}
+{"id":"q31","query":"Tài chính và embedding cho nghiên cứu","task":"lookup","domains":["bao_cao_tai_chinh","hoc_tap_nghien_cuu"]}
+{"id":"q32","query":"Tìm đường truyền dự phòng","task":"lookup","domains":["van_hanh_nghiep_vu"]}

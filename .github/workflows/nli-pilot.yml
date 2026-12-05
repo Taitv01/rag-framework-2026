@@ -1,0 +1,52 @@
+name: Multilingual NLI pilot acceptance
+
+on:
+  pull_request:
+    paths:
+      - "src/core/nli_evidence_pilot.py"
+      - "src/core/nli_model_manifest.py"
+      - "src/core/local_model_assets.py"
+      - "scripts/benchmark_nli_pilot.py"
+      - "tests/test_nli_evidence_pilot.py"
+      - "evals/nli_vi_pilot_v1/**"
+      - ".github/workflows/nli-pilot.yml"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nli-pilot-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  isolated-nli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RAG_NLI_PILOT_ISOLATED: "1"
+      RAG_DISABLE_DOTENV: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      TOKENIZERS_PARALLELISM: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[dev,local-models,qdrant]" "transformers>=4.45,<5"
+      - run: python -m pytest -v tests/test_nli_evidence_pilot.py
+      - run: python -m scripts.benchmark_nli_pilot --out nli-pilot.json
+        env:
+          HF_HOME: ${{ runner.temp }}/nli-hf
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nli-pilot
+          path: nli-pilot.json
+          if-no-files-found: warn

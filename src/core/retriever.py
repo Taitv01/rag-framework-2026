@@ -25,6 +25,7 @@ Usage:
 
 import hashlib
 import logging
+import os
 import re
 import unicodedata
 from typing import List, Optional, Dict, Any, Tuple
@@ -132,6 +133,10 @@ class RetrieverManager:
         use_reranking: bool = False,
         reranker=None,
         reranker_model: Optional[str] = None,
+        previous_token_cache=None,
+        previous_frequency_cache=None,
+        previous_bm25=None,
+        previous_bm25_folded=None,
     ):
         """
         Initialize retriever manager.
@@ -161,8 +166,23 @@ class RetrieverManager:
         # Initialize BM25 for hybrid search
         self._bm25 = None
         self._bm25_folded = None
+        self._bm25_token_cache = {}
+        self._bm25_frequency_cache = {}
+        self._bm25_token_stats = {"hits": 0, "misses": 0}
+        self._bm25_frequency_stats = {"hits": 0, "misses": 0}
+        # Opt-in candidate until measured acceptance; legacy remains default.
+        self._lexical_coverage = os.getenv("RAG_LEXICAL_COVERAGE", "off").strip().lower()
+        if self._lexical_coverage not in ("on", "off"):
+            raise ValueError("RAG_LEXICAL_COVERAGE must be on or off")
+        self._adaptive_hybrid = os.getenv("RAG_ADAPTIVE_HYBRID", "off").strip().lower()
+        if self._adaptive_hybrid not in ("on", "off"):
+            raise ValueError("RAG_ADAPTIVE_HYBRID must be on or off")
+        self._bm25_engine = os.getenv("RAG_BM25_ENGINE", "legacy").strip().lower()
+        if self._bm25_engine not in ("legacy", "postings", "compact", "compact_prefix"):
+            raise ValueError("RAG_BM25_ENGINE must be legacy, postings, compact or compact_prefix")
         if use_hybrid and documents:
-            self._init_bm25(documents)
+            self._init_bm25(documents, previous_token_cache, previous_frequency_cache,
+                            previous_bm25, previous_bm25_folded)
 
         # Initialize re-ranker (loading a cross-encoder takes seconds and GBs: reuse one)
         self._reranker = reranker
@@ -206,23 +226,46 @@ class RetrieverManager:
             return self._bm25_folded.get_scores(self._tokenize_folded(query))
         return self._bm25.get_scores(self._tokenize_for_bm25(query))
 
-    def _init_bm25(self, documents: List[Document]):
+    def _init_bm25(self, documents: List[Document], previous_token_cache=None,
+                   previous_frequency_cache=None, previous_bm25=None,
+                   previous_bm25_folded=None):
         """Initialize BM25 retriever with Vietnamese-aware tokenization."""
         try:
             from rank_bm25 import BM25Okapi
 
-            # Tokenize documents with Vietnamese support
-            tokenized_docs = [
-                self._tokenize_for_bm25(doc.page_content)
-                for doc in documents
-            ]
+            if self._bm25_engine in ("compact", "compact_prefix"):
+                from src.core.compact_bm25 import CompactBM25, PrefixCompactBM25, frequency_corpus
 
-            self._bm25 = BM25Okapi(tokenized_docs)
-            self._bm25_docs = documents
-            # Second index without diacritics, for queries typed without them.
-            self._bm25_folded = BM25Okapi([
-                self._tokenize_folded(doc.page_content) for doc in documents
-            ])
+                primary, folded, cache, stats = frequency_corpus(
+                    documents, self._tokenize_for_bm25, self._tokenize_folded,
+                    previous_frequency_cache)
+                if self._bm25_engine == "compact_prefix":
+                    bm25 = PrefixCompactBM25.from_frequencies(primary, previous=previous_bm25) if any(primary) else None
+                    bm25_folded = PrefixCompactBM25.from_frequencies(folded, previous=previous_bm25_folded) if any(folded) else None
+                else:
+                    bm25 = CompactBM25.from_frequencies(primary) if any(primary) else None
+                    bm25_folded = CompactBM25.from_frequencies(folded) if any(folded) else None
+                self._bm25_frequency_cache = cache
+                self._bm25_frequency_stats = stats
+            elif self._bm25_engine == "postings":
+                from src.core.sparse_bm25 import PostingsBM25, tokenize_corpus
+
+                primary, folded, cache, stats = tokenize_corpus(
+                    documents, self._tokenize_for_bm25, self._tokenize_folded,
+                    previous_token_cache)
+                # Build both before publishing. A tokenless corpus has no lexical
+                # relevance; leave its corresponding index disabled.
+                bm25 = PostingsBM25(primary) if any(primary) else None
+                bm25_folded = PostingsBM25(folded) if any(folded) else None
+                self._bm25_token_cache = cache
+                self._bm25_token_stats = stats
+            else:
+                primary = [self._tokenize_for_bm25(doc.page_content) for doc in documents]
+                folded = [self._tokenize_folded(doc.page_content) for doc in documents]
+                bm25 = BM25Okapi(primary) if any(primary) else None
+                bm25_folded = BM25Okapi(folded) if any(folded) else None
+            self._bm25, self._bm25_folded = bm25, bm25_folded
+            self._bm25_docs = list(documents)
             logger.info(f"BM25 initialized with {len(documents)} documents")
         except ImportError:
             logger.warning("rank-bm25 not installed. Hybrid search disabled.")
@@ -346,8 +389,16 @@ class RetrieverManager:
             List of relevant Document objects
         """
         k = k or self.config.k
-        bm25_weight = bm25_weight or self.config.bm25_weight
-        vector_weight = vector_weight or self.config.vector_weight
+        explicit_weights = bm25_weight is not None or vector_weight is not None
+        bm25_weight = self.config.bm25_weight if bm25_weight is None else bm25_weight
+        vector_weight = self.config.vector_weight if vector_weight is None else vector_weight
+        candidate_k = k * 2
+        if getattr(self, "_adaptive_hybrid", "off") == "on" and not explicit_weights:
+            from src.core.adaptive_hybrid import plan_hybrid
+
+            plan = plan_hybrid(query, k, bm25_weight, vector_weight)
+            candidate_k = plan.candidate_k
+            bm25_weight, vector_weight = plan.bm25_weight, plan.vector_weight
 
         if not self._bm25:
             print("Warning: BM25 not initialized. Falling back to vector search.")
@@ -364,12 +415,12 @@ class RetrieverManager:
             if filter and not _metadata_matches(doc.metadata, filter):
                 continue
             bm25_results.append((doc, bm25_scores[i]))
-            if len(bm25_results) == k * 2:
+            if len(bm25_results) == candidate_k:
                 break
 
         # Vector search
         vector_results = self.vector_store.similarity_search_with_score(
-            query, k=k * 2, filter=filter
+            query, k=candidate_k, filter=filter
         )
 
         # Normalize scores
@@ -407,7 +458,20 @@ class RetrieverManager:
             reverse=True
         )
 
-        return [item["doc"] for item in sorted_results[:k]]
+        selected = [item["doc"] for item in sorted_results[:k]]
+        if (getattr(self, "_lexical_coverage", "off") == "on"
+                and not explicit_weights and bm25_weight > 0 and vector_weight > 0
+                and (self.config.bm25_weight, self.config.vector_weight) == (0.3, 0.7)):
+            from src.core.lexical_coverage import protected_lexical_document
+
+            protected = protected_lexical_document(bm25_results, k)
+            if protected is not None:
+                key = self._document_key(protected)
+                if all(self._document_key(doc) != key for doc in selected):
+                    # Preserve all but the lowest-ranked result. BM25 candidates
+                    # were already filtered above; no new search or extra result.
+                    selected = selected[:k - 1] + [protected]
+        return selected
 
     def search_with_reranking(
         self,
@@ -943,7 +1007,7 @@ Passage / Đoạn văn:"""
             doc.page_content[:500],
         ]
         raw_key = "\n".join(key_parts)
-        return hashlib.sha1(raw_key.encode("utf-8")).hexdigest()
+        return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
     def _filter_documents(
         self,

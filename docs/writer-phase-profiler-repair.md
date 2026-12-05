@@ -1,0 +1,3 @@
+# Writer phase profiler 2.1 repair
+
+Commit 4877645: all four sustained jobs and all three smoke jobs failed at final Qdrant count, HTTP 404. The local collection variable name was overwritten by the instrumentation loops, ending as "commit". Cleanup also addressed the wrong collection. This is a benchmark defect, not evidence of production data corruption. No usable phase report was emitted. Separate collection_name from method_name and extract instrumentation setup into a helper; retain final count, cleanup and all transaction assertions. Re-run both workflows before choosing a transaction optimization. No production or security changes.

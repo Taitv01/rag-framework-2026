@@ -1,0 +1,9 @@
+{"id":"cal-orchard-a","domain":"orchard","premise":"Lô cam đầu vụ có 18 sọt. Lô bưởi có 12 sọt.","hypothesis":"Lô cam đầu vụ gồm 18 sọt.","label":"entailment"}
+{"id":"cal-orchard-b","domain":"orchard","premise":"Lô cam đầu vụ có 18 sọt. Lô bưởi có 12 sọt.","hypothesis":"Lô cam đầu vụ gồm 12 sọt.","label":"contradiction"}
+{"id":"cal-orchard-c","domain":"orchard","premise":"Lô cam đầu vụ có 18 sọt. Lô bưởi có 12 sọt.","hypothesis":"Mỗi sọt cam nặng 20 kg.","label":"neutral"}
+{"id":"cal-museum-a","domain":"museum","premise":"Bảo tàng miễn vé cho trẻ dưới sáu tuổi; người lớn mua vé 40000 đồng.","hypothesis":"Người lớn trả 40000 đồng để vào bảo tàng.","label":"entailment"}
+{"id":"cal-museum-b","domain":"museum","premise":"Bảo tàng miễn vé cho trẻ dưới sáu tuổi; người lớn mua vé 40000 đồng.","hypothesis":"Trẻ dưới sáu tuổi trả 40000 đồng để vào bảo tàng.","label":"contradiction"}
+{"id":"cal-museum-c","domain":"museum","premise":"Bảo tàng miễn vé cho trẻ dưới sáu tuổi; người lớn mua vé 40000 đồng.","hypothesis":"Bảo tàng bán vé qua mạng.","label":"neutral"}
+{"id":"cal-paper-a","domain":"paperworkshop","premise":"Giấy trắng được phơi hai giờ. Giấy màu cần phơi bốn giờ.","hypothesis":"Xưởng phơi giấy màu lâu hơn giấy trắng.","label":"entailment"}
+{"id":"cal-paper-b","domain":"paperworkshop","premise":"Giấy trắng được phơi hai giờ. Giấy màu cần phơi bốn giờ.","hypothesis":"Giấy trắng cần phơi bốn giờ.","label":"contradiction"}
+{"id":"cal-paper-c","domain":"paperworkshop","premise":"Giấy trắng được phơi hai giờ. Giấy màu cần phơi bốn giờ.","hypothesis":"Xưởng chỉ phơi giấy vào buổi sáng.","label":"neutral"}

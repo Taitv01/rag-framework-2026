@@ -1,0 +1,130 @@
+name: Selective Qdrant diagnostics (not full acceptance)
+on:
+  push:
+    branches: ['diagnostics/selective-**']
+    paths:
+      - '.github/benchmark-requests/selective.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: selective-qdrant-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: ${{ github.repository_id == '1255704662' && github.repository == 'TaiAI-Labs/rag-framework-2026' && startsWith(github.ref, 'refs/heads/diagnostics/selective-') && (github.actor == 'Taitv01' || github.actor == 'thaivantaitai-collab') && (github.triggering_actor == 'Taitv01' || github.triggering_actor == 'thaivantaitai-collab') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.selection.outputs.run }}
+      matrix: ${{ steps.selection.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Select bounded diagnostic groups and discover historical artifacts
+        id: selection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/selective_benchmark.py --repo "$GITHUB_REPOSITORY" --head "$GITHUB_SHA" --request .github/benchmark-requests/selective.json --discover --output selection-plan.json
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads(Path("selection-plan.json").read_text())
+          run = plan["decision"] == "selected" and bool(plan["matrix"]["include"])
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("run=" + str(run).lower(), file=out)
+              print("matrix=" + json.dumps(plan["matrix"], separators=(",", ":")), file=out)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.selection.outcome == 'success' }}
+        with:
+          name: selective-diagnostic-plan
+          path: selection-plan.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Stop if no diagnostic was selected
+        if: ${{ steps.selection.outputs.run != 'true' }}
+        run: |
+          echo "No diagnostic selected or budget insufficient; this is not acceptance."
+          exit 1
+  transport:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    services:
+      qdrant:
+        image: qdrant/qdrant@sha256:688a2aad51c5d5321b475f797ba54d706c712988b80a20d4a56bc70b321f3649
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c ':> /dev/tcp/127.0.0.1/6333'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      RAG_DISABLE_DOTENV: "1"
+      RAG_LOAD_TEST_ISOLATED: "1"
+      QDRANT_TEST_URL: http://127.0.0.1:6333
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - run: python -m pytest -q tests/test_qdrant_transport_diagnostics.py
+      - name: Reproduce retrieval load
+        if: matrix.workload == 'retrieval'
+        env:
+          RAG_BENCHMARK_QDRANT_TRANSPORT: ${{ matrix.transport }}
+        run: python -m scripts.benchmark_retrieval_load --documents 10000 --out transport-result.json
+      - name: Reproduce sustained mixed load
+        if: matrix.workload == 'sustained'
+        env:
+          RAG_BENCHMARK_QDRANT_TRANSPORT: ${{ matrix.transport }}
+        run: python -m scripts.benchmark_mixed_read_write --documents 100000 --cycles 5 --workers 8 --readers-per-cycle 80 --out transport-result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transport-${{ matrix.workload }}-${{ matrix.transport }}
+          path: transport-result.json
+          if-no-files-found: warn
+      - name: Seal benchmark evidence cache (advisory)
+        id: evidence_cache
+        if: success()
+        continue-on-error: true
+        env:
+          BENCHMARK_VARIANT: "${{ matrix.workload }}-${{ matrix.transport }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/benchmark_result_cache.py context --variant "$BENCHMARK_VARIANT" > "$RUNNER_TEMP/benchmark-context.json"
+          python scripts/benchmark_result_cache.py record --cache "$RUNNER_TEMP/benchmark-evidence-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --commit "$(git rev-parse HEAD)" --benchmark qdrant-transport-ab --context "$RUNNER_TEMP/benchmark-context.json" --run-id "$GITHUB_RUN_ID" --report transport-result.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && steps.evidence_cache.outcome == 'success' }}
+        continue-on-error: true
+        with:
+          name: qdrant-evidence-cache-${{ matrix.workload }}-${{ matrix.transport }}
+          path: ${{ runner.temp }}/benchmark-evidence-cache-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 14

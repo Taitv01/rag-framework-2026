@@ -1,0 +1,156 @@
+name: Security acceptance
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gitleaks full available history (redacted)
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          status=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/gitleaks:/reports" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact=100 --no-banner --log-opts="--all" \
+            --report-format json --report-path /reports/history.json /repo || status=$?
+          python scripts/security_scan_summary.py gitleaks "$RUNNER_TEMP/gitleaks/history.json"
+          exit "$status"
+      - name: Gitleaks current files (redacted)
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          status=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/gitleaks:/reports" \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 --no-banner \
+            --report-format json --report-path /reports/tree.json /repo || status=$?
+          python scripts/security_scan_summary.py gitleaks "$RUNNER_TEMP/gitleaks/tree.json"
+          exit "$status"
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "bandit==1.8.6"
+      - name: Bandit medium/high severity and medium/high confidence
+        run: |
+          status=0
+          bandit -r src scripts -ll -ii -f json -o bandit.json || status=$?
+          python scripts/security_scan_summary.py bandit bandit.json
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bandit-report
+          path: bandit.json
+
+  prompt-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,api,qdrant,monitoring]"
+      - run: python -m pytest -q tests/test_security_acceptance.py tests/test_security_data_integrity.py
+
+  docker-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build actual production image
+        id: build
+        run: docker build --pull -t ultimate-rag:local .
+      - name: Verify all runtime setuptools metadata and bundled wheels
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          docker run --rm -i --entrypoint python ultimate-rag:local - \
+            < scripts/check_runtime_packaging.py | tee runtime-packaging.json
+      - name: Audit resolved runtime Python dependencies
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          docker run --rm -i --entrypoint /opt/venv/bin/python ultimate-rag:local - \
+            < scripts/runtime_inventory.py > runtime-requirements.txt
+          docker run --rm -i --entrypoint /usr/local/bin/python ultimate-rag:local - \
+            < scripts/runtime_inventory.py > runtime-base-requirements.txt
+          pip install "pip-audit==2.9.0"
+          # Preserve both inventories; query upstream torch version for advisories.
+          # This does not certify the specific CPU wheel's provenance.
+          sed -E 's/^(torch==[0-9.]+)\+cpu$/\1/' runtime-requirements.txt > runtime-audit-requirements.txt
+          failed=0
+          for scope in venv base; do
+            if [[ "$scope" == venv ]]; then
+              inventory="runtime-audit-requirements.txt"
+              report="runtime-pip-audit.json"
+            else
+              inventory="runtime-base-requirements.txt"
+              report="runtime-base-pip-audit.json"
+            fi
+            status=0
+            pip-audit --no-deps --disable-pip -r "$inventory" -f json -o "$report" || status=$?
+            python scripts/security_scan_summary.py pip-audit "$report" || status=1
+            if [[ "$status" != 0 ]]; then failed=1; fi
+          done
+          exit "$failed"
+      - name: Trivy image HIGH and CRITICAL vulnerabilities
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          docker save ultimate-rag:local -o "$RUNNER_TEMP/rag-image.tar"
+          status=0
+          docker run --rm -v "$RUNNER_TEMP:/scan" aquasec/trivy:0.76.1 image \
+            --input /scan/rag-image.tar --scanners vuln --severity HIGH,CRITICAL \
+            --exit-code 1 --format json --output /scan/trivy.json --timeout 15m || status=$?
+          rm "$RUNNER_TEMP/rag-image.tar"
+          python scripts/security_scan_summary.py trivy "$RUNNER_TEMP/trivy.json"
+          exit "$status"
+      - name: Independent scan of the final container filesystem
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          bash scripts/security_rootfs_scan.sh ultimate-rag:local "$RUNNER_TEMP/trivy-rootfs.json"
+      - name: Docker Compose production smoke test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash scripts/security_smoke.sh
+      - name: Collect security reports
+        if: always()
+        run: |
+          mkdir -p security-reports
+          for report in runtime-requirements.txt runtime-base-requirements.txt runtime-audit-requirements.txt runtime-pip-audit.json runtime-base-pip-audit.json runtime-packaging.json "$RUNNER_TEMP/trivy.json" "$RUNNER_TEMP/trivy-rootfs.json"; do
+            if [[ -f "$report" ]]; then cp "$report" security-reports/; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-security-reports
+          path: security-reports/

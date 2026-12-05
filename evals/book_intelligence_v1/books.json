@@ -1,0 +1,72 @@
+[
+  {
+    "book": "water",
+    "topics": [
+      "nguồn nước",
+      "trách nhiệm",
+      "điện hạt nhân"
+    ],
+    "chapters": [
+      {
+        "key": "w1",
+        "title": "Nguồn nước",
+        "text": "Người dân dùng giếng chung. Mùa khô làm mực giếng giảm. Nhóm khảo sát ghi lại lưu lượng mỗi tuần. Họ mở cuộc họp ở sân làng. Mỗi gia đình được đề nghị tiết kiệm. Một nhóm trẻ vẽ bản đồ. Cuối buổi, họ thống nhất bảo vệ nguồn nước. Việc giám sát nguồn nước được ghi vào sổ.",
+        "expected": [
+          "nguồn nước"
+        ]
+      },
+      {
+        "key": "w2",
+        "title": "Trách nhiệm",
+        "text": "Nhóm bảo trì phân công công việc. Người phụ trách nhận lịch kiểm tra. Họ ghi tình trạng ống dẫn vào sổ. Khi phát hiện rò rỉ, họ báo cho tổ sửa chữa. Không ai tự ý thay đổi lịch. Một người thay ca khi đồng nghiệp nghỉ. Trách nhiệm được xác định rõ theo từng ca. Mọi người ký xác nhận công việc.",
+        "expected": [
+          "trách nhiệm"
+        ]
+      },
+      {
+        "key": "w3",
+        "title": "Hợp tác",
+        "text": "Cuộc họp có đại diện ba nhóm. Mỗi nhóm chia sẻ khó khăn riêng. Họ thống nhất cách ghi chép chung. Các ý kiến khác nhau được ghi lại. Nhóm kiểm tra báo cáo mỗi tháng. Việc phân phối được công khai. Bảo vệ nguồn nước là trách nhiệm chung. Cuộc họp kết thúc bằng lịch làm việc mới.",
+        "expected": [
+          "nguồn nước",
+          "trách nhiệm"
+        ]
+      }
+    ]
+  },
+  {
+    "book": "craft",
+    "topics": [
+      "chất lượng",
+      "an toàn",
+      "thị trường chứng khoán"
+    ],
+    "chapters": [
+      {
+        "key": "c1",
+        "title": "Chất lượng",
+        "text": "Xưởng chọn nguyên liệu theo lô. Mỗi lô có nhãn nhận diện. Thợ ghi nhiệt độ khi chế biến. Họ loại mẫu bị vỡ. Mẫu đạt yêu cầu được xếp riêng. Người kiểm tra xem lại hồ sơ. Chất lượng được theo dõi qua từng bước. Kết quả được lưu cuối ngày.",
+        "expected": [
+          "chất lượng"
+        ]
+      },
+      {
+        "key": "c2",
+        "title": "An toàn",
+        "text": "Xưởng có lối đi riêng cho xe hàng. Người vận hành kiểm tra thiết bị. Họ ngừng máy khi có tiếng lạ. Người mới được hướng dẫn trước khi làm. Dụng cụ được cất theo vị trí. Những sự cố được ghi lại. An toàn là ưu tiên trong mọi ca. Mọi người đọc thông báo trước giờ làm.",
+        "expected": [
+          "an toàn"
+        ]
+      },
+      {
+        "key": "c3",
+        "title": "Cải tiến",
+        "text": "Nhóm ghi các ý kiến từ tuần trước. Một mẫu thử được tạo ra. Người kiểm tra so sánh các mẫu. Họ ghi cả những thay đổi thất bại. Cuộc họp tiếp theo có thêm người vận hành. Mỗi đề xuất có người chịu trách nhiệm. Chất lượng và an toàn đều được đánh giá. Nhóm thống nhất lịch thử mới.",
+        "expected": [
+          "chất lượng",
+          "an toàn"
+        ]
+      }
+    ]
+  }
+]

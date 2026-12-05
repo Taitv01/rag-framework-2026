@@ -137,7 +137,7 @@ When `ENABLE_API_AUTH=true`, pass the key with `X-API-Key`:
 ```bash
 curl -X POST http://localhost:8000/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: replace_with_a_long_random_key" \
+  -H "X-API-Key: $API_KEYS" \
   -d '{"question":"RAG này đang có những tài liệu nào?","k":5}'
 ```
 
@@ -452,3 +452,8 @@ logging.basicConfig(level=logging.DEBUG)
 # Enable verbose mode
 rag = NaiveRAG(verbose=True)
 ```
+
+### Read-only API root filesystem
+The production API uses a read-only container root, writable data/log/model-cache mounts, and a 512 MiB `/tmp` tmpfs (noexec/nosuid/nodev). Size temporary storage for concurrent uploads; this is a memory-backed budget, not a new per-request limit. Custom plugins that require writable application source or executable temporary files are not supported by this hardened configuration. Rebuild the image to change code/dependencies.
+
+The immutable API image no longer includes pip in either Python environment. Install and check dependencies during image build, never at runtime. Inventory is generated using importlib.metadata. An extension that dynamically installs packages is not supported by this deployment; rebuild the image instead.

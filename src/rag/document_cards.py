@@ -80,7 +80,7 @@ def content_hash(pages: List[Document]) -> str:
 
 def card_id(key: str) -> str:
     """Stable store id of a document's card, so a new card replaces the old one."""
-    return hashlib.sha1(f"document-card|{key}".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"document-card|{key}".encode("utf-8"), usedforsecurity=False).hexdigest()[:20]
 
 
 def card_prompt(pages: List[Document], max_chars: int = DEFAULT_CARD_MAX_CHARS) -> str:

@@ -1,0 +1,10 @@
+# Example only, not activated by this repository.
+[Unit]
+Description=Daily verified RAG backup vault health check
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit=rag-backup-monitor.service
+[Install]
+WantedBy=timers.target

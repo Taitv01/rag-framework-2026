@@ -311,6 +311,8 @@ class GraphRAG(AdvancedRAG):
             neo4j_user: Neo4j username
             neo4j_password: Neo4j password (or from NEO4J_PASSWORD env var)
         """
+        if neo4j_uri and kwargs.get("transaction_journal_path"):
+            raise ValueError("Transactional indexing does not support external Neo4j mirrors")
         self._neo4j_backend = None
         if neo4j_uri:
             from src.core.graph_store import Neo4jBackend
@@ -364,7 +366,7 @@ class GraphRAG(AdvancedRAG):
         metadatas = [dict(metadata or {}) for metadata in (metadatas or [{}] * len(texts))]
         for text, metadata in zip(texts, metadatas):
             if not document_key(metadata):
-                metadata["document_id"] = "text/" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+                metadata["document_id"] = "text/" + hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
         return super().add_texts(texts, metadatas)
 
     def get_communities(self) -> List[Community]:

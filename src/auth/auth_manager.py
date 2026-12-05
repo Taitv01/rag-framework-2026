@@ -31,6 +31,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import secrets
 import json
+import hashlib
+import os
+import tempfile
 
 
 @dataclass
@@ -46,7 +49,7 @@ class User:
 @dataclass
 class APIKey:
     """API key record."""
-    key: str
+    key: str  # SHA-256 fingerprint, never the bearer secret
     user_id: str
     permissions: List[str]
     rate_limit: int  # requests per minute
@@ -184,6 +187,10 @@ class AuthManager:
 
         self._save_data()
 
+    @staticmethod
+    def _fingerprint(key: str) -> str:
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
     def create_api_key(
         self,
         user_id: str,
@@ -203,8 +210,8 @@ class AuthManager:
         Returns:
             API key string
         """
-        if user_id not in self.users:
-            raise ValueError(f"User not found: {user_id}")
+        if user_id not in self.users or not self.users[user_id].is_active:
+            raise ValueError("User not found or inactive")
 
         # Generate API key
         key = f"rag_{secrets.token_urlsafe(32)}"
@@ -216,7 +223,7 @@ class AuthManager:
 
         # Create record
         api_key = APIKey(
-            key=key,
+            key=self._fingerprint(key),
             user_id=user_id,
             permissions=permissions or ["read"],
             rate_limit=rate_limit,
@@ -224,7 +231,7 @@ class AuthManager:
             expires_at=expires_at,
         )
 
-        self.api_keys[key] = api_key
+        self.api_keys[api_key.key] = api_key
         self._save_data()
 
         return key
@@ -239,7 +246,7 @@ class AuthManager:
         Returns:
             User record or None
         """
-        api_key = self.api_keys.get(key)
+        api_key = self.api_keys.get(self._fingerprint(key))
 
         if not api_key:
             return None
@@ -274,12 +281,14 @@ class AuthManager:
         Returns:
             True if has permission
         """
-        api_key = self.api_keys.get(key)
+        api_key = self.api_keys.get(self._fingerprint(key))
 
         if not api_key or not api_key.is_active:
             return False
-
-        return permission in api_key.permissions
+        if api_key.expires_at and datetime.now() > api_key.expires_at:
+            return False
+        user = self.users.get(api_key.user_id)
+        return bool(user and user.is_active and permission in api_key.permissions)
 
     def revoke_api_key(self, key: str) -> None:
         """
@@ -288,8 +297,9 @@ class AuthManager:
         Args:
             key: API key
         """
-        if key in self.api_keys:
-            self.api_keys[key].is_active = False
+        fingerprint = self._fingerprint(key)
+        if fingerprint in self.api_keys:
+            self.api_keys[fingerprint].is_active = False
             self._save_data()
 
     def list_api_keys(self, user_id: str) -> List[APIKey]:
@@ -317,13 +327,13 @@ class AuthManager:
         Returns:
             Usage statistics
         """
-        api_key = self.api_keys.get(key)
+        api_key = self.api_keys.get(self._fingerprint(key))
 
         if not api_key:
-            raise ValueError(f"API key not found: {key}")
+            raise ValueError("API key not found")
 
         return {
-            "key": key[:10] + "...",
+            "key": api_key.key[:10] + "...",
             "user_id": api_key.user_id,
             "usage_count": api_key.usage_count,
             "rate_limit": api_key.rate_limit,
@@ -338,6 +348,7 @@ class AuthManager:
             return
 
         data = {
+            "version": 2,
             "users": {
                 uid: {
                     "id": u.id,
@@ -363,8 +374,18 @@ class AuthManager:
             },
         }
 
-        with open(self.storage_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        path = Path(self.storage_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=".auth-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(name, path)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
 
     def _load_data(self) -> None:
         """Load auth data from storage."""
@@ -384,10 +405,14 @@ class AuthManager:
                 is_active=u.get("is_active", True),
             )
 
-        # Load API keys
+        # Migrate old plaintext files atomically while retaining existing bearer keys.
+        legacy = data.get("version", 1) == 1
+        if not legacy and data.get("version") != 2:
+            raise ValueError("Unsupported auth storage version")
         for key, k in data.get("api_keys", {}).items():
-            self.api_keys[key] = APIKey(
-                key=k["key"],
+            fingerprint = self._fingerprint(key) if legacy else key
+            self.api_keys[fingerprint] = APIKey(
+                key=fingerprint,
                 user_id=k["user_id"],
                 permissions=k["permissions"],
                 rate_limit=k["rate_limit"],
@@ -396,3 +421,6 @@ class AuthManager:
                 is_active=k.get("is_active", True),
                 usage_count=k.get("usage_count", 0),
             )
+
+        if legacy:
+            self._save_data()

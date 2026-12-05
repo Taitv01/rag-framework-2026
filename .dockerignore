@@ -35,3 +35,12 @@ notebooks/.ipynb_checkpoints
 dist
 build
 *.egg-info
+
+# Never copy local credentials, journals or reports to image context.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.sqlite3*
+**/auth.json
+security-reports

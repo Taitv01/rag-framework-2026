@@ -1,0 +1,32 @@
+{"id":"backup-short","question":"sao ngoại tuyến","answer":null,"sources":["backup_a"],"evidence":["được kiểm tra mỗi 14 ngày"],"tags":["short","backup"]}
+{"id":"backup-lexical","question":"DR-272","answer":null,"sources":["backup_b"],"evidence":["chỉ được giữ 7 ngày"],"tags":["lexical","backup"]}
+{"id":"backup-balanced","question":"Bao lâu kiểm tra khả năng đọc bản sao không kết nối mạng?","answer":null,"sources":["backup_a"],"evidence":["được kiểm tra mỗi 14 ngày"],"tags":["balanced","backup"]}
+{"id":"backup-broad","question":"So sánh thời hạn kiểm tra bản sao ngoại tuyến và thời hạn giữ bản sao trực tuyến.","answer":null,"sources":["backup_a","backup_b"],"evidence":["được kiểm tra mỗi 14 ngày","chỉ được giữ 7 ngày"],"tags":["broad","backup"]}
+{"id":"warehouse-short","question":"chậm luân chuyển","answer":null,"sources":["warehouse_a"],"evidence":["vào ngày 25 mỗi tháng"],"tags":["short","warehouse"]}
+{"id":"warehouse-lexical","question":"WH-382","answer":null,"sources":["warehouse_b"],"evidence":["vào mỗi thứ Hai"],"tags":["lexical","warehouse"]}
+{"id":"warehouse-balanced","question":"Khi nào rà soát hàng ít được xuất kho hàng tháng?","answer":null,"sources":["warehouse_a"],"evidence":["vào ngày 25 mỗi tháng"],"tags":["balanced","warehouse"]}
+{"id":"warehouse-broad","question":"So sánh lịch kiểm kê vật tư bán nhanh và phụ tùng chậm luân chuyển.","answer":null,"sources":["warehouse_a","warehouse_b"],"evidence":["vào ngày 25 mỗi tháng","vào mỗi thứ Hai"],"tags":["broad","warehouse"]}
+{"id":"battery-short","question":"ắc quy","answer":null,"sources":["battery_a"],"evidence":["sau 60 ngày sử dụng"],"tags":["short","battery"]}
+{"id":"battery-lexical","question":"BT-452","answer":null,"sources":["battery_b"],"evidence":["sau 18 tháng"],"tags":["lexical","battery"]}
+{"id":"battery-balanced","question":"Khi nào kiểm tra thiết bị cấp điện thay thế dưới tải?","answer":null,"sources":["battery_a"],"evidence":["sau 60 ngày sử dụng"],"tags":["balanced","battery"]}
+{"id":"battery-broad","question":"So sánh chu kỳ thử tải ắc quy dự phòng với chu kỳ thay pin cảm biến.","answer":null,"sources":["battery_a","battery_b"],"evidence":["sau 60 ngày sử dụng","sau 18 tháng"],"tags":["broad","battery"]}
+{"id":"training-short","question":"sơ tán","answer":null,"sources":["training_a"],"evidence":["mỗi quý một lần"],"tags":["short","training"]}
+{"id":"training-lexical","question":"TR-562","answer":null,"sources":["training_b"],"evidence":["vào tuần đầu mỗi năm"],"tags":["lexical","training"]}
+{"id":"training-balanced","question":"Tần suất thực hành rời khu vực nguy hiểm là bao lâu?","answer":null,"sources":["training_a"],"evidence":["mỗi quý một lần"],"tags":["balanced","training"]}
+{"id":"training-broad","question":"So sánh tần suất diễn tập sơ tán và thời điểm đào tạo an toàn lao động thường niên.","answer":null,"sources":["training_a","training_b"],"evidence":["mỗi quý một lần","vào tuần đầu mỗi năm"],"tags":["broad","training"]}
+{"id":"budget-short","question":"quỹ dự phòng","answer":null,"sources":["budget_a"],"evidence":["8% tổng chi phí vận hành tháng"],"tags":["short","budget"]}
+{"id":"budget-lexical","question":"FN-672","answer":null,"sources":["budget_b"],"evidence":["3% doanh thu tháng"],"tags":["lexical","budget"]}
+{"id":"budget-balanced","question":"Dành bao nhiêu phần trăm chi phí cho khoản phát sinh bất ngờ?","answer":null,"sources":["budget_a"],"evidence":["8% tổng chi phí vận hành tháng"],"tags":["balanced","budget"]}
+{"id":"budget-broad","question":"So sánh tỷ lệ quỹ dự phòng và giới hạn chi phí tiếp khách.","answer":null,"sources":["budget_a","budget_b"],"evidence":["8% tổng chi phí vận hành tháng","3% doanh thu tháng"],"tags":["broad","budget"]}
+{"id":"access-short","question":"nghỉ việc","answer":null,"sources":["access_a"],"evidence":["trong vòng 4 giờ"],"tags":["short","access"]}
+{"id":"access-lexical","question":"AC-782","answer":null,"sources":["access_b"],"evidence":["mỗi 90 ngày"],"tags":["lexical","access"]}
+{"id":"access-balanced","question":"Sau khi nhận thông báo nghỉ việc, hạn vô hiệu hóa quyền là bao lâu?","answer":null,"sources":["access_a"],"evidence":["trong vòng 4 giờ"],"tags":["balanced","access"]}
+{"id":"access-broad","question":"So sánh hạn thu hồi quyền khi nghỉ việc và kỳ rà soát tài khoản quản trị.","answer":null,"sources":["access_a","access_b"],"evidence":["trong vòng 4 giờ","mỗi 90 ngày"],"tags":["broad","access"]}
+{"id":"quality-short","question":"mẫu đầu ca","answer":null,"sources":["quality_a"],"evidence":["gồm 12 sản phẩm"],"tags":["short","quality"]}
+{"id":"quality-lexical","question":"QC-892","answer":null,"sources":["quality_b"],"evidence":["gồm 24 sản phẩm"],"tags":["lexical","quality"]}
+{"id":"quality-balanced","question":"Chọn bao nhiêu sản phẩm khi bắt đầu một ca sản xuất?","answer":null,"sources":["quality_a"],"evidence":["gồm 12 sản phẩm"],"tags":["balanced","quality"]}
+{"id":"quality-broad","question":"So sánh số lượng mẫu đầu ca và số lượng mẫu kiểm tra lô trước xuất xưởng.","answer":null,"sources":["quality_a","quality_b"],"evidence":["gồm 12 sản phẩm","gồm 24 sản phẩm"],"tags":["broad","quality"]}
+{"id":"network-short","question":"đường dự phòng","answer":null,"sources":["network_a"],"evidence":["mỗi 45 ngày"],"tags":["short","network"]}
+{"id":"network-lexical","question":"NW-932","answer":null,"sources":["network_b"],"evidence":["120 ngày"],"tags":["lexical","network"]}
+{"id":"network-balanced","question":"Bao lâu phải thử kết nối thay thế khi mạng chính gặp sự cố?","answer":null,"sources":["network_a"],"evidence":["mỗi 45 ngày"],"tags":["balanced","network"]}
+{"id":"network-broad","question":"So sánh chu kỳ kiểm tra đường truyền dự phòng với thời gian lưu nhật ký kết nối.","answer":null,"sources":["network_a","network_b"],"evidence":["mỗi 45 ngày","120 ngày"],"tags":["broad","network"]}

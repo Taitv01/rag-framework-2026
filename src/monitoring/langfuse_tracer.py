@@ -76,9 +76,8 @@ class LangfuseTracer:
                 logger.warning(f"Failed to initialize Langfuse client: {e}. Falling back to local logging.")
                 self.enabled = False
 
-        if self.enabled and self._client is not None:
-            # Pipeline steps anywhere in the process report to this client.
-            set_langfuse_client(self._client)
+        # Disabled tracing must also clear any previous process-wide client.
+        set_langfuse_client(self._client if self.enabled else None)
 
     @property
     def client(self):
