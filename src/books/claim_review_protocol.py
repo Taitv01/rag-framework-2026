@@ -198,3 +198,78 @@ def assemble_reviewed_candidates(chapters, report, work, reviews, *, profile="st
             "chapters": [{"key": c["key"], "title": c["title"],
                           "source_sha256": c["source_sha256"], "claims": rows}
                          for c, rows in zip(bundle["chapters"], selected)]}
+
+
+def evaluate_reviewed_coverage(chapters, report, work, claim_reviews, salience_reviews,
+                               *, profile="standard"):
+    """Measure exact cited-sentence coverage, not semantic key-point recall.
+
+    Bind independent salience declarations to the same work and original
+    chapter text. Rebuild the draft from the original candidate report and
+    both claim reviews; never accept a caller-supplied selected draft.
+    Uncertain and disputed sentence labels are reported separately.
+    """
+    from src.books.review_protocol import prepare_review, _labels as salience_labels
+
+    source = prepare_review(chapters, work)
+    ids = {s["id"] for c in source["chapters"] for s in c["sentences"]}
+    if not isinstance(salience_reviews, (list, tuple)) or len(salience_reviews) != 2:
+        raise ValueError("Exactly two salience reviews required")
+    r1, a = salience_labels(salience_reviews[0], source, ids)
+    r2, b = salience_labels(salience_reviews[1], source, ids)
+    if unicodedata.normalize("NFKC", r1).casefold() == unicodedata.normalize("NFKC", r2).casefold():
+        raise ValueError("Distinct salience reviewer declarations required")
+    important = {k for k in ids if a[k] == b[k] == "important"}
+    other = {k for k in ids if a[k] == b[k] == "other"}
+    unresolved = ids - important - other
+    if not important or not other:
+        raise ValueError("Coverage requires agreed important and other sentences")
+    draft = assemble_reviewed_candidates(chapters, report, work, claim_reviews, profile=profile)
+    bundle = prepare_claim_review(chapters, report, work)
+    lookup = {(c["key"], c["sha256"], s["start"], s["end"], s["text"]): s["id"]
+              for c in source["chapters"] for s in c["sentences"]}
+
+    def cited(records):
+        result = set()
+        for c in records:
+            for claim in c["claims"]:
+                for e in claim["evidence"]:
+                    key = (c["key"], c["source_sha256"], e["start"], e["end"], e["text"])
+                    if key not in lookup:
+                        raise ValueError("Coverage evidence mismatch")
+                    result.add(lookup[key])
+        return result
+
+    all_cited = cited(bundle["chapters"])
+    selected = cited(draft["chapters"])
+    if not selected <= all_cited:
+        raise ValueError("Coverage selection mismatch")
+
+    def metrics(population):
+        imp = important & population
+        sel = selected & population
+        return {"sentences": len(population), "agreed_important": len(imp),
+                "agreed_other": len(other & population),
+                "unresolved": len(unresolved & population),
+                "candidate_cited_important": len(all_cited & imp),
+                "selected_cited_important": len(sel & imp),
+                "candidate_citation_recall": len(all_cited & imp)/len(imp) if imp else None,
+                "selected_citation_recall": len(sel & imp)/len(imp) if imp else None,
+                "selected_unique_sentences": len(sel),
+                "selected_other": len(sel & other),
+                "selected_unresolved": len(sel & unresolved),
+                "never_cited_important_ids": sorted(imp - all_cited),
+                "not_selected_important_ids": sorted((imp & all_cited) - sel)}
+
+    return {"schema": "book-reviewed-citation-coverage-v1",
+            "scope": "exact_citation_location_coverage_only", "profile": profile,
+            "work_id": work["work_id"], "claim_bundle_digest": bundle["digest"],
+            "claim_review_digest": draft["review_digest"], "salience_bundle_digest": source["digest"],
+            "salience_review_digest": _digest({"bundle_digest": source["digest"], "reviews": salience_reviews}),
+            "resolved_fraction": (len(important) + len(other))/len(ids),
+            "selected_claims": draft["selected_claims"], "word_count": draft["word_count"],
+            "overall": metrics(ids),
+            "chapters": [{"key": c["key"], **metrics({s["id"] for s in c["sentences"]})}
+                         for c in source["chapters"]],
+            "reviewer_independence_verified": False, "semantic_verified": False,
+            "summary_complete": False, "production_approved": False}

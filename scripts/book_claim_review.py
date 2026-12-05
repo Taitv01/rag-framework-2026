@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from src.books.abstractive import CandidateClaim
-from src.books.claim_review_protocol import assemble_reviewed_candidates, evaluate_claim_review, prepare_claim_review
+from src.books.claim_review_protocol import assemble_reviewed_candidates, evaluate_claim_review, prepare_claim_review, evaluate_reviewed_coverage
 from src.books.synthesis import PROFILES
 from src.core.book_intelligence import BookChapter, Excerpt
 
@@ -86,23 +86,35 @@ def main(argv=None):
     prepare = sub.add_parser("prepare")
     score = sub.add_parser("score")
     assemble = sub.add_parser("assemble")
-    for command in (prepare, score, assemble):
+    coverage = sub.add_parser("coverage")
+    salience = sub.add_parser("prepare-salience")
+    for command in (prepare, score, assemble, coverage, salience):
         command.add_argument("--input", type=Path, required=True)
         command.add_argument("--out", type=Path, required=True)
-    for command in (score, assemble):
+    for command in (score, assemble, coverage):
         command.add_argument("--review-a", type=Path, required=True)
         command.add_argument("--review-b", type=Path, required=True)
-    assemble.add_argument("--profile", choices=tuple(PROFILES), default="standard")
+    for command in (assemble, coverage):
+        command.add_argument("--profile", choices=tuple(PROFILES), default="standard")
+    coverage.add_argument("--salience-a", type=Path, required=True)
+    coverage.add_argument("--salience-b", type=Path, required=True)
     args = parser.parse_args(argv)
     chapters, report, work = load_input(read_json(args.input))
     if args.command == "prepare":
         result = prepare_claim_review(chapters, report, work)
+    elif args.command == "prepare-salience":
+        from src.books.review_protocol import prepare_review
+        result = prepare_review(chapters, work)
     else:
         reviews = [read_json(args.review_a), read_json(args.review_b)]
         if args.command == "score":
             result = evaluate_claim_review(chapters, report, work, reviews)
-        else:
+        elif args.command == "assemble":
             result = assemble_reviewed_candidates(chapters, report, work, reviews, profile=args.profile)
+        else:
+            result = evaluate_reviewed_coverage(chapters, report, work, reviews,
+                                                [read_json(args.salience_a), read_json(args.salience_b)],
+                                                profile=args.profile)
     write_private(args.out, result)
     print("Claim review output written locally (no source text printed).")
 

@@ -134,3 +134,35 @@ def test_assemble_private_reviewed_draft(tmp_path, capsys):
         assert out.stat().st_mode & 0o077 == 0
     with pytest.raises(FileExistsError):
         main(args)
+
+
+def test_coverage_private_roundtrip(tmp_path, capsys):
+    path = fixture(tmp_path)
+    bundles = {}
+    for command in ("prepare", "prepare-salience"):
+        out = tmp_path / (command + ".json")
+        main([command, "--input", str(path), "--out", str(out)])
+        bundles[command] = read_json(out)
+    args = ["coverage", "--input", str(path)]
+    for flag, command, labels in (
+        ("review-a", "prepare", {"C1.K1": "supported"}),
+        ("review-b", "prepare", {"C1.K1": "supported"}),
+        ("salience-a", "prepare-salience", {"C1.S1": "other", "C1.S2": "important"}),
+        ("salience-b", "prepare-salience", {"C1.S1": "other", "C1.S2": "important"}),
+    ):
+        review = tmp_path / (flag + ".json")
+        review.write_text(json.dumps({"reviewer_id": flag, "bundle_digest": bundles[command]["digest"],
+                                     "labels": labels}), encoding="utf-8")
+        args.extend(["--" + flag, str(review)])
+    out = tmp_path / "coverage.json"
+    args.extend(["--out", str(out)])
+    main(args)
+    result = read_json(out)
+    assert result["overall"]["selected_citation_recall"] == 1
+    assert not result["semantic_verified"] and not result["production_approved"]
+    assert "Lan sửa cầu" not in out.read_text(encoding="utf-8")
+    assert "Lan sửa cầu" not in capsys.readouterr().out
+    if os.name == "posix":
+        assert out.stat().st_mode & 0o077 == 0
+    with pytest.raises(FileExistsError):
+        main(args)

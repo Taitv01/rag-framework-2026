@@ -138,3 +138,74 @@ def test_reviewed_assembly_cap_accounts_for_whole_claims():
     assert draft["eligible_claims"] == 1 and draft["selected_claims"] == 0
     assert draft["budget_omitted_ids"] == ["C1.K1"] and draft["word_count"] == 0
     assert not draft["excluded_claims"]
+
+
+def salience_fixture(chapters):
+    from src.books.review_protocol import prepare_review
+
+    source = prepare_review(chapters, WORK)
+    return [{"reviewer_id": name, "bundle_digest": source["digest"],
+             "labels": {"C1.S1": "important", "C1.S2": "important", "C1.S3": "other"}}
+            for name in ("salience-a", "salience-b")]
+
+
+def test_reviewed_coverage_distinguishes_candidate_and_selected_citations():
+    from src.books.claim_review_protocol import evaluate_reviewed_coverage
+
+    chapters, report, _, reviews = fixture()
+    result = evaluate_reviewed_coverage(chapters, report, WORK, reviews, salience_fixture(chapters))
+    overall = result["overall"]
+    assert overall["candidate_citation_recall"] == 1
+    assert overall["selected_citation_recall"] == 0.5
+    assert overall["never_cited_important_ids"] == []
+    assert overall["not_selected_important_ids"] == ["C1.S2"]
+    assert overall["selected_unique_sentences"] == 1
+    assert not result["semantic_verified"] and not result["summary_complete"]
+    assert not result["production_approved"] and not result["reviewer_independence_verified"]
+
+
+def test_reviewed_coverage_reports_missing_candidate_evidence():
+    from src.books.claim_review_protocol import evaluate_reviewed_coverage
+
+    chapters, _, _, _ = fixture()
+    report = generate_candidates(chapters, lambda r, c: json.dumps(
+        {"claims": [{"text": "Có 120 cuốn sách.", "evidence": [1]}]}, ensure_ascii=False),
+        len, generator_id="synthetic")
+    bundle = prepare_claim_review(chapters, report, WORK)
+    reviews = [{"reviewer_id": name, "bundle_digest": bundle["digest"],
+                "labels": {"C1.K1": "supported"}} for name in ("a", "b")]
+    result = evaluate_reviewed_coverage(chapters, report, WORK, reviews, salience_fixture(chapters))
+    assert result["overall"]["never_cited_important_ids"] == ["C1.S2"]
+    assert result["overall"]["not_selected_important_ids"] == []
+    assert result["overall"]["candidate_citation_recall"] == 0.5
+
+
+def test_reviewed_coverage_reports_disagreement_without_credit():
+    from src.books.claim_review_protocol import evaluate_reviewed_coverage
+
+    chapters, report, _, reviews = fixture()
+    labels = salience_fixture(chapters)
+    labels[1]["labels"]["C1.S1"] = "uncertain"
+    result = evaluate_reviewed_coverage(chapters, report, WORK, reviews, labels)
+    assert result["overall"]["selected_unresolved"] == 1
+    assert result["overall"]["selected_cited_important"] == 0
+    assert result["resolved_fraction"] == 2/3
+
+
+@pytest.mark.parametrize("damage", ["stale", "same_reader", "missing", "no_important"])
+def test_reviewed_coverage_rejects_invalid_salience(damage):
+    from src.books.claim_review_protocol import evaluate_reviewed_coverage
+
+    chapters, report, _, reviews = fixture()
+    labels = salience_fixture(chapters)
+    if damage == "stale":
+        labels[0]["bundle_digest"] = "0" * 64
+    elif damage == "same_reader":
+        labels[1]["reviewer_id"] = "SALIENCE-A"
+    elif damage == "missing":
+        del labels[0]["labels"]["C1.S2"]
+    else:
+        for row in labels:
+            row["labels"] = dict.fromkeys(row["labels"], "other")
+    with pytest.raises(ValueError):
+        evaluate_reviewed_coverage(chapters, report, WORK, reviews, labels)
